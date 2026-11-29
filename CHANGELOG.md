@@ -2,6 +2,12 @@
 
 All notable changes to `railside` are documented in this file.
 
+## [0.1.3] - 2026-11-29
+
+### Added
+- **Zero-Config Local Auto-Discovery & Batch Processing (`app/server.py`, `app/static/`)**: Automatically scan `数据/原始/` (and local `数据/` / `models/` folders) on startup and workspace switch to detect pending raw frame folders, available templates, and `.onnx`/`.pt` weights; pre-fill the processing form automatically, unwrap accidentally nested `数据/数据/` folders, normalize directory names (including full-width parentheses) into valid trip IDs, and support one-click sequential processing of all discovered raw trips.
+- **Cross-Workspace Relative Path Resolution (`io.py`, `frames.py`, `app/dzi.py`, `match.py`, `report.py`, `agent.py`, `eval/frameset.py`)**: Add `io.resolve_path` so switching to external `数据/` directories containing `数据/...` relative paths resolves frames, template crops/masks, and report assets cleanly against the active workspace.
+
 ## [0.1.2] - 2026-11-29
 
 ### Added

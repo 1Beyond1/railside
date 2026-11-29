@@ -25,8 +25,7 @@ def default_raw_src(trip):
     if trip_meta.is_file():
         src_dir = io.read_json(trip_meta).get('src_dir')
         if src_dir:
-            p = Path(src_dir)
-            return p if p.is_absolute() else io.ROOT / p
+            return io.resolve_path(src_dir)
     return io.ROOT / '数据' / '原始' / trip / 'camImg'
 
 

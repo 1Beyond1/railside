@@ -120,9 +120,9 @@ def _match_mask(mask):
 
 def _tpl_patch(q):
     """模板里这个零件的局部图和掩膜（全分辨率）。"""
-    crop = io.imread(io.ROOT / q['crop'])
+    crop = io.imread(io.resolve_path(q['crop']))
     if q.get('mask'):
-        mask = io.imread(io.ROOT / q['mask'])
+        mask = io.imread(io.resolve_path(q['mask']))
         if mask.shape != crop.shape:
             mask = cv2.resize(mask, (crop.shape[1], crop.shape[0]), interpolation=cv2.INTER_NEAREST)
     else:

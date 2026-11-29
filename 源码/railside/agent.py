@@ -155,8 +155,7 @@ class Tools:
         src = meta.get('src_dir')
         if not src:
             return None
-        p = Path(src)
-        return str(p if p.is_absolute() else io.ROOT / p)
+        return str(io.resolve_path(src))
 
     # ---------- 工具 ----------
     def qc_summary(self, trip=None):

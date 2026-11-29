@@ -58,7 +58,7 @@ uv run railside app --export <输出目录> [--trip T02]
 | GET | `/api/trips/{趟}/parts/{编码}/crop.jpg?side=template\|trip` | 局部图 JPEG（翻转，框出零件） |
 | GET | `/api/trips/{趟}/foreign/{序号}/crop.jpg?side=template\|trip` | 异物局部对比图 JPEG（翻转，框出模板同位置或本趟异物区域） |
 | GET | `/api/trips/{趟}/summary` | `qc`、`stitch`、`calib`、`align`、`seg`、`parts`、`compare` 摘要（缺哪个文件就没有哪个键）、`files[]` |
-| GET | `/api/workspace` | 当前 `root`、`data_dir`、`frozen`、可用模板列表 `templates[]`、内置模型列表 `models[]`、`trips[]` |
+| GET | `/api/workspace` | 当前 `root`、`data_dir`、`frozen`、可用模板 `templates[]`、内置模型 `models[]`、自动发现的原图目录 `raw_sources[]`、`trips[]` |
 | POST | `/api/workspace` | 体 `{data_dir}`；切换工作区数据目录并清理缓存，返回最新工作区状态 |
 | POST | `/api/demo` | 体 `{force?: true}`；后台运行 `railside demo`，零数据生成合成 3 节编组双趟示例 |
 | POST | `/api/pick` | 体 `{kind: "src"\|"weights"\|"data_dir"}`；仅本机回环可用，调系统原生目录/模型选择框并放行选中的权重 |

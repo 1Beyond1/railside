@@ -50,6 +50,7 @@ const S = {
   tplTrip: null, tplInfo: null, tplOv: null, tplByCode: new Map(), cmpRef: null,
   byCode: new Map(), filter: 'all', sel: null, tok: 0, dtok: 0, jobsTimer: null, seenRunning: new Set(),
   partLimit: 200, modal: null, didFocusTrip: null, xhairOn: true, bogieIdx: 0,
+  ws: null, batchQueue: [],
 };
 
 /* ---------------- 人工复核本地记录 ---------------- */
@@ -180,13 +181,23 @@ function showViewerEmpty(text) {
 function showEmptyWelcome() {
   const el = $('#viewerEmpty');
   if (OFF) return showViewerEmpty('离线包内还没有可浏览的趟次。');
-  el.innerHTML = `<div class="empty-card"><div><b>当前数据目录暂无巡检趟次</b></div>` +
-    `<div style="font-size:12.5px">可直接生成内置合成示例快速体验，或切换到本机已有数据目录 / 在右侧「处理新趟」选择原图目录开始检测。</div>` +
+  const pending = (S.ws?.raw_sources || []).filter(r => !r.processed_trip);
+  const tpls = S.ws?.templates || [], mods = S.ws?.models || [];
+  const metaParts = [];
+  if (tpls.length) metaParts.push(`标准模板 ${tpls[0]}`);
+  if (mods.length) metaParts.push(`模型 ${mods[0].split('/').pop()}`);
+  const foundText = pending.length
+    ? `已在当前目录自动检索到 <b>${pending.length} 组</b>待处理原图${metaParts.length ? `（${esc(metaParts.join(' · '))}）` : ''}，无需手动选路径。`
+    : '可点击下方运行内置合成示例，或把原图目录放入本地 <code>数据/原始/</code>、把老 <code>数据/</code> 放入本目录后重新加载，也可切换目录手动选择。';
+  el.innerHTML = `<div class="empty-card"><div><b>${pending.length ? '已自动发现本地原图数据' : '当前数据目录暂无已处理趟次'}</b></div>` +
+    `<div style="font-size:12.5px">${foundText}</div>` +
     `<div class="empty-acts">` +
-    `<button type="button" class="primary" id="btnEmptyDemo">一键运行合成演示</button>` +
+    (pending.length ? `<button type="button" class="primary" id="btnEmptyAuto">▶ 一键处理发现的数据（${pending.length} 趟）</button>` : '') +
+    `<button type="button" class="${pending.length ? 'ghost' : 'primary'}" id="btnEmptyDemo">一键运行合成演示</button>` +
     `<button type="button" class="ghost" id="btnEmptyData">切换本地数据目录…</button>` +
     `</div></div>`;
   el.hidden = false;
+  if ($('#btnEmptyAuto')) $('#btnEmptyAuto').onclick = startAutoBatch;
   $('#btnEmptyDemo').onclick = triggerDemo;
   $('#btnEmptyData').onclick = pickWorkspaceDir;
 }
@@ -1412,14 +1423,95 @@ $('#helpModal').addEventListener('click', e => { if (e.target === $('#helpModal'
 
 /* ---------------- 处理新趟与工作区 ---------------- */
 
-async function refreshWorkspace() {
+function fillRunForm(srcPath, tripId) {
+  const f = $('#runForm');
+  if (srcPath != null) f.src.value = srcPath;
+  if (tripId != null) f.trip.value = tripId;
+}
+
+function renderWorkspaceFound(ws) {
+  const box = $('#wsFound');
+  const raw = ws.raw_sources || [], tpls = ws.templates || [], mods = ws.models || [];
+  const pending = raw.filter(r => !r.processed_trip);
+  if (!raw.length && !tpls.length && !mods.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  const bits = [];
+  if (tpls.length) bits.push(`模板 ${tpls.map(esc).join('/')}`);
+  if (mods.length) bits.push(`模型 ${mods.length} 个`);
+  if (raw.length) bits.push(`原图目录 ${raw.length} 组`);
+  let h = `<div class="ws-row"><span>自动检索：${bits.join(' · ')}</span>` +
+    (pending.length ? `<button type="button" class="primary sm" id="btnRunAuto">▶ 一键处理 (${pending.length})</button>` : '') +
+    `</div>`;
+  if (raw.length) {
+    h += `<div class="ws-chips">` + raw.map((r, i) =>
+      `<button type="button" class="ws-chip ${r.processed_trip ? 'done' : ''}" data-raw-idx="${i}" title="${esc(r.path)}">` +
+      `<span>${esc(r.processed_trip || r.suggested_trip)}</span><small>${r.n_frames}帧${r.processed_trip ? '·已跑' : ''}</small></button>`
+    ).join('') + `</div>`;
+  }
+  box.innerHTML = h;
+  box.hidden = false;
+  if ($('#btnRunAuto')) $('#btnRunAuto').onclick = startAutoBatch;
+  $$('.ws-chip', box).forEach(b => {
+    b.onclick = () => {
+      const r = raw[+b.dataset.rawIdx];
+      if (r) fillRunForm(r.path, r.processed_trip || r.suggested_trip);
+    };
+  });
+}
+
+async function refreshWorkspace(autoFill = true) {
   if (OFF) return;
   try {
     const ws = await api('/api/workspace');
+    S.ws = ws;
     $('#wsPath').textContent = ws.data_dir || '—';
     $('#tplList').innerHTML = (ws.templates || []).map(v => `<option value="${esc(v)}">`).join('');
     $('#modelList').innerHTML = (ws.models || []).map(m => `<option value="${esc(m)}">`).join('');
+    const f = $('#runForm');
+    const tplInput = f.elements.namedItem('template');
+    tplInput.placeholder = ws.templates?.length ? `默认最新（${ws.templates[0]}）` : '无模板（留空跳过对比）';
+    if (autoFill) {
+      const raw = ws.raw_sources || [];
+      const firstRaw = raw.find(r => !r.processed_trip) || raw[0];
+      if (firstRaw && !f.src.value.trim()) fillRunForm(firstRaw.path, firstRaw.processed_trip || firstRaw.suggested_trip);
+      const wInput = f.elements.namedItem('weights');
+      if (ws.models?.length && !wInput.value.trim()) wInput.value = ws.models[0];
+    }
+    renderWorkspaceFound(ws);
+    if (!S.trips.length && !OFF) showEmptyWelcome();
   } catch { /* 忽略 */ }
+}
+
+async function runNextBatchItem() {
+  const item = S.batchQueue[0];
+  if (!item) return;
+  const f = $('#runForm'), msg = $('#runMsg');
+  msg.textContent = '';
+  fillRunForm(item.path, item.suggested_trip);
+  try {
+    await post('/api/run', {
+      src: item.path,
+      trip: item.suggested_trip,
+      template: f.elements.namedItem('template').value,
+      weights: f.elements.namedItem('weights').value.trim() || null,
+    });
+    S.batchQueue.shift();
+    refreshJobs();
+  } catch (err) {
+    S.batchQueue = [];
+    msg.textContent = err.message;
+  }
+}
+
+async function startAutoBatch() {
+  const pending = (S.ws?.raw_sources || []).filter(r => !r.processed_trip);
+  if (!pending.length) return;
+  setTab('process');
+  S.batchQueue = pending.slice();
+  await runNextBatchItem();
 }
 
 async function pickWorkspaceDir() {
@@ -1429,7 +1521,8 @@ async function pickWorkspaceDir() {
     const r = await post('/api/pick', { kind: 'data_dir' });
     if (r.cancelled || !r.path) return;
     await post('/api/workspace', { data_dir: r.path });
-    await refreshWorkspace();
+    fillRunForm('', '');
+    await refreshWorkspace(true);
     S.trip = null;
     await loadTrips(false);
   } catch (err) {
@@ -1499,16 +1592,20 @@ async function refreshJobs() {
     `<pre>${esc(j.log.join('\n') || '（还没有输出）')}</pre></div>`).join('')
     : '<div class="empty"><b>还没有任务</b><small>选原图目录开始处理，或点上方「运行合成演示」</small></div>';
   $$('#jobList pre').forEach(p => { p.scrollTop = p.scrollHeight; });
-  let finishedTrip = null, finishedDemo = false;
+  let finishedTrip = null, finishedDemo = false, failedBatch = false;
   for (const j of runs) {
     if (j.status === 'running') S.seenRunning.add(j.id);
-    else if (S.seenRunning.delete(j.id) && ['ok', 'partial'].includes(j.status)) {
-      if (j.meta?.demo) finishedDemo = true;
-      else finishedTrip = j.trip;
+    else if (S.seenRunning.delete(j.id)) {
+      if (['ok', 'partial'].includes(j.status)) {
+        if (j.meta?.demo) finishedDemo = true;
+        else finishedTrip = j.trip;
+      } else {
+        failedBatch = true;
+      }
     }
   }
   if (finishedDemo || finishedTrip) {
-    await refreshWorkspace();
+    await refreshWorkspace(false);
     if (finishedDemo || !S.trip) {
       await loadTrips(false);
     } else {
@@ -1516,6 +1613,8 @@ async function refreshJobs() {
       if (S.trips.some(t => t.trip === finishedTrip)) selectTrip(finishedTrip);
     }
   }
+  if (failedBatch) S.batchQueue = [];
+  else if (S.batchQueue.length && !runs.some(j => j.status === 'running')) await runNextBatchItem();
   if (runs.some(j => j.status === 'running')) S.jobsTimer = setTimeout(refreshJobs, 1500);
 }
 
@@ -1593,7 +1692,7 @@ if (OFF) {
   $$('.side-tabs button[data-tab="process"], .side-tabs button[data-tab="chat"], #pane-process, #pane-chat')
     .forEach(el => { el.hidden = true; });
   if (OFF.hasOcr) $('#ocrLink').hidden = false;
+  loadTrips();
 } else {
-  refreshWorkspace();
+  refreshWorkspace(true).then(() => loadTrips());
 }
-loadTrips();

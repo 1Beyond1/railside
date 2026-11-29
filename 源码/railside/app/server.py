@@ -53,6 +53,9 @@ def _allowed_models_dirs() -> list[Path]:
             if part.strip():
                 dirs.append(Path(part.strip()).expanduser().resolve())
     dirs.append((io.ROOT / 'models').resolve())
+    data_models = (io.DATA / 'models').resolve()
+    if data_models not in dirs:
+        dirs.append(data_models)
     return dirs
 
 
@@ -61,7 +64,7 @@ def _validate_weights(raw: str, picked_weights: set[Path] | None = None) -> str:
         raise data.BadRequest('分割权重路径不允许使用网络共享/UNC 路径')
     s = raw.strip().strip('"').strip("'")
     wp = Path(s)
-    wp = wp if wp.is_absolute() else io.ROOT / wp
+    wp = wp if wp.is_absolute() else io.resolve_path(wp)
     if wp.suffix.lower() not in ALLOWED_WEIGHT_EXTS:
         raise data.BadRequest(f'分割权重仅支持 .pt 或 .onnx 文件：{wp.name}')
     rp = wp.resolve()
@@ -89,27 +92,160 @@ def _list_templates() -> list[str]:
     return sorted(vers, key=lambda v: int(v[1:]), reverse=True)
 
 
+def _maybe_unwrap_nested_data():
+    """若用户解压时误把 `数据/` 多套了一层（`数据/数据/成品` 或 `数据/数据/中间`），自动切换进去。"""
+    nested = io.DATA / '数据'
+    if not nested.is_dir():
+        return
+    has_cur = _list_templates() or any(io.MID.glob('*/manifest.json'))
+    has_nested = (nested / '成品' / '模板').is_dir() or any((nested / '中间').glob('*/manifest.json'))
+    if not has_cur and has_nested:
+        io.set_data_dir(nested)
+
+
 def _list_models() -> list[str]:
-    mdir = io.ROOT / 'models'
-    if not mdir.is_dir():
-        return []
-    out = []
-    for p in sorted(mdir.rglob('*')):
-        if p.is_file() and p.suffix.lower() in ALLOWED_WEIGHT_EXTS:
+    found: dict[Path, str] = {}
+    roots = [io.ROOT / 'models']
+    if (io.DATA / 'models').resolve() != (io.ROOT / 'models').resolve():
+        roots.append(io.DATA / 'models')
+    for mdir in roots:
+        if not mdir.is_dir():
+            continue
+        for p in sorted(mdir.rglob('*')):
+            if not p.is_file() or p.suffix.lower() not in ALLOWED_WEIGHT_EXTS:
+                continue
+            rp = p.resolve()
+            if rp in found:
+                continue
             try:
-                out.append(p.relative_to(io.ROOT).as_posix())
+                found[rp] = p.relative_to(io.ROOT).as_posix()
             except ValueError:
-                out.append(str(p))
-    return out
+                found[rp] = str(rp)
+    return sorted(found.values(), key=lambda s: (0 if s.lower().endswith('.onnx') else 1, s.lower()))
+
+
+_SKIP_SCAN = {
+    '中间', '成品', 'models', '主数据', '_internal', '源码', 'docs', 'build', 'dist',
+    'dzi', 'parts', '预览', 'static', '__pycache__',
+}
+
+
+def _count_numeric_jpg(p: Path) -> int:
+    try:
+        return sum(1 for f in p.iterdir() if f.is_file() and f.suffix.lower() == '.jpg' and f.stem.isdigit())
+    except OSError:
+        return 0
+
+
+def _has_numeric_jpg(p: Path) -> bool:
+    try:
+        return any(f.is_file() and f.suffix.lower() == '.jpg' and f.stem.isdigit() for f in p.iterdir())
+    except OSError:
+        return False
+
+
+def _sanitize_trip_id(raw: str) -> str:
+    # 将全角括号/字符转半角后再清洗为 [A-Za-z0-9_-]
+    tr = str.maketrans('０１２３４５６７８９（）－＿　', '0123456789()__ ')
+    s = re.sub(r'[^A-Za-z0-9_-]+', '_', (raw or '').translate(tr))
+    s = re.sub(r'_+', '_', s).strip('_-')
+    return s[:32]
+
+
+def _suggest_trip(src_dir: Path) -> str:
+    cand = src_dir.parent.name if src_dir.name.lower() == 'camimg' and src_dir.parent else src_dir.name
+    if data.TRIP_RE.fullmatch(cand or ''):
+        return cand
+    return _sanitize_trip_id(cand)
+
+
+def _discover_raw_sources(max_depth: int = 3) -> list[dict]:
+    """自动扫描 DATA（尤其是 `原始/`）及桌面软件同级目录下的原始相机帧文件夹（含 1.jpg..N.jpg）。"""
+    processed: dict[Path, str] = {}
+    if io.MID.is_dir():
+        for mp in io.MID.glob('*/trip.json'):
+            tj = data.load(mp)
+            if tj and tj.get('src_dir'):
+                try:
+                    processed[io.resolve_path(tj['src_dir']).resolve()] = mp.parent.name
+                except OSError:
+                    pass
+
+    roots: list[tuple[Path, int]] = [(io.DATA / '原始', max_depth), (io.DATA, max_depth)]
+    if getattr(sys, 'frozen', False):
+        roots.append((io.ROOT, 2))
+    elif (io.ROOT / '原始').is_dir():
+        roots.append((io.ROOT / '原始', max_depth))
+
+    seen_dirs: set[Path] = set()
+    found: list[dict] = []
+    used_ids: set[str] = set()
+
+    def _walk(cur: Path, depth: int):
+        try:
+            rp = cur.resolve()
+        except OSError:
+            return
+        if rp in seen_dirs or not cur.is_dir():
+            return
+        if depth < max_depth and (cur.name.startswith('.') or cur.name in _SKIP_SCAN):
+            return
+        seen_dirs.add(rp)
+        n = _count_numeric_jpg(cur)
+        if n > 0:
+            base_id = processed.get(rp) or _suggest_trip(cur) or 'T01'
+            sid = base_id
+            if sid not in processed.values():
+                k = 2
+                while sid in used_ids:
+                    suffix = f'_{k}'
+                    sid = base_id[: 32 - len(suffix)] + suffix
+                    k += 1
+            used_ids.add(sid)
+            found.append({
+                'path': str(rp),
+                'name': rp.parent.name if rp.name.lower() == 'camimg' and rp.parent else rp.name,
+                'n_frames': n,
+                'suggested_trip': sid,
+                'processed_trip': processed.get(rp),
+            })
+            return
+        if depth <= 0:
+            return
+        try:
+            children = sorted(c for c in cur.iterdir() if c.is_dir())
+        except OSError:
+            return
+        for c in children:
+            if c.name.startswith('.') or c.name in _SKIP_SCAN:
+                continue
+            _walk(c, depth - 1)
+
+    for base, dmax in roots:
+        if not base.is_dir():
+            continue
+        if base == io.DATA:
+            try:
+                for c in sorted(base.iterdir()):
+                    if c.is_dir() and not c.name.startswith('.') and c.name not in _SKIP_SCAN:
+                        _walk(c, dmax - 1)
+            except OSError:
+                pass
+        else:
+            _walk(base, dmax)
+
+    return found
 
 
 def _workspace_info() -> dict:
+    _maybe_unwrap_nested_data()
     return {
         'root': str(io.ROOT),
         'data_dir': str(io.DATA),
         'frozen': bool(getattr(sys, 'frozen', False)),
         'templates': _list_templates(),
         'models': _list_models(),
+        'raw_sources': _discover_raw_sources(),
         'trips': data.list_trips(),
     }
 
@@ -145,18 +281,6 @@ def _pick_dialog_tk(kind: str, initial_dir: str | None = None) -> str:
 
 def _pick_dialog(kind: str, initial_dir: str | None = None) -> str:
     return _PICK_POOL.submit(_pick_dialog_tk, kind, initial_dir).result()
-
-
-def _has_numeric_jpg(p: Path) -> bool:
-    try:
-        return any(f.is_file() and f.suffix.lower() == '.jpg' and f.stem.isdigit() for f in p.iterdir())
-    except OSError:
-        return False
-
-
-def _suggest_trip(src_dir: Path) -> str:
-    cand = src_dir.parent.name if src_dir.name.lower() == 'camimg' and src_dir.parent else src_dir.name
-    return cand if data.TRIP_RE.fullmatch(cand or '') else ''
 
 
 class RunReq(BaseModel):

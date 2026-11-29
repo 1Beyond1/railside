@@ -35,8 +35,7 @@ class Trip:
     @classmethod
     def from_id(cls, trip, **kw):
         meta = io.read_json(io.trip_dir(trip) / 'trip.json')
-        src = Path(meta['src_dir'])
-        return cls(src if src.is_absolute() else io.ROOT / src, **kw)
+        return cls(io.resolve_path(meta['src_dir']), **kw)
 
     def _read_frame(self, f):
         p = self.frames.get(f)

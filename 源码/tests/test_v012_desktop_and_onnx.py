@@ -223,3 +223,55 @@ def test_workspace_demo_and_native_picker_security(tmp_path, monkeypatch):
     monkeypatch.setenv('RAILSIDE_APP_TOKEN', 'tok')
     c_remote = TestClient(create_app(host='0.0.0.0'))
     assert c_remote.post('/api/pick', json={'kind': 'src'}, headers={'X-Railside-Token': 'tok'}).status_code == 403
+
+
+def test_cross_workspace_resolve_path_and_auto_discovery(tmp_path, monkeypatch):
+    # 模拟软件位于 app_root，但数据在外部 ext_data（类似切换工作区或拷贝老数据目录）
+    app_root = tmp_path / 'app_root'
+    app_root.mkdir()
+    monkeypatch.setattr(io, 'ROOT', app_root)
+
+    ext_data = tmp_path / 'ext_data'
+    raw_dir = ext_data / '原始' / '列车（2）' / 'camImg'
+    raw_dir.mkdir(parents=True)
+    for f in (1, 2):
+        io.imwrite(raw_dir / f'{f}.jpg', np.full((H, W), 100, np.uint8), quality=85)
+
+    # 嵌套 数据/数据 误解压目录也应自动解开并发现模板与原始帧
+    nested_wrap = tmp_path / 'accidental_nest'
+    (nested_wrap / '数据' / '成品' / '模板' / 'v2').mkdir(parents=True)
+    io.write_json(nested_wrap / '数据' / '成品' / '模板' / 'v2' / 'template.json', {
+        'version': 'v2', 'trip': 'T01', 'head_x': 0, 'anchors': [], 'parts': [],
+    })
+    (nested_wrap / '数据' / 'models').mkdir(parents=True)
+    (nested_wrap / '数据' / 'models' / 'seg.onnx').write_bytes(b'onnx')
+
+    c = TestClient(create_app())
+    ws_nested = c.post('/api/workspace', json={'data_dir': str(nested_wrap)}).json()
+    assert Path(ws_nested['data_dir']) == (nested_wrap / '数据').resolve()
+    assert ws_nested['templates'] == ['v2']
+    assert any(m.endswith('seg.onnx') for m in ws_nested['models'])
+
+    # 切换到 ext_data 后，相对 `数据/原始/...` 的 trip.json 与已发现未处理目录都能正确工作
+    io.write_json(ext_data / '中间' / 'T02' / 'trip.json', {
+        'trip': 'T02', 'src_dir': '数据/原始/列车（2）/camImg',
+    })
+    io.write_json(ext_data / '中间' / 'T02' / 'manifest.json', {
+        'trip': 'T02', 'train_x0': 0, 'train_x1': 2 * W, 'head_x': 0, 'frame_h': H, 'train_panels': [],
+    })
+    io.write_json(ext_data / '中间' / 'T02' / 'seg.json', {
+        'trip': 'T02', 'dets': [{'cls': 'BOLT', 'score': 0.9, 'bbox_xy': [100, 100, 160, 160]}],
+    })
+    # 再放一个尚未处理的目录（含全角括号命名）
+    new_raw = ext_data / '原始' / 'ZXB（3）' / 'camImg'
+    new_raw.mkdir(parents=True)
+    io.imwrite(new_raw / '1.jpg', np.full((H, W), 95, np.uint8), quality=85)
+
+    ws_ext = c.post('/api/workspace', json={'data_dir': str(ext_data)}).json()
+    by_name = {r['name']: r for r in ws_ext['raw_sources']}
+    assert by_name['列车（2）']['processed_trip'] == 'T02' and by_name['列车（2）']['n_frames'] == 2
+    assert by_name['ZXB（3）']['processed_trip'] is None and by_name['ZXB（3）']['suggested_trip'] == 'ZXB_3'
+
+    # 跨工作区也能正常读取原图裁局部图（不再报 FileNotFoundError: app_root/数据/原始/...）
+    crop_res = c.get('/api/trips/T02/parts/SEG-0001/crop.jpg?side=trip')
+    assert crop_res.status_code == 200 and crop_res.content[:2] == b'\xff\xd8'

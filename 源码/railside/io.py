@@ -46,6 +46,26 @@ def cli_command(*argv):
     if getattr(sys, 'frozen', False):
         return [sys.executable, '--cli', *strs]
     return [sys.executable, '-m', 'railside.cli', *strs]
+
+
+def resolve_path(path):
+    """解析可能含 `数据/...` 前缀的相对路径：优先 ROOT，其次回退到当前切换后的 DATA 目录。"""
+    p = Path(path)
+    if p.is_absolute():
+        return p
+    cand = ROOT / p
+    if cand.exists():
+        return cand
+    parts = p.parts
+    if len(parts) >= 2 and parts[0] == '数据':
+        alt = DATA.joinpath(*parts[1:])
+        if alt.exists():
+            return alt
+        alt2 = DATA.parent.joinpath(*parts)
+        if alt2.exists():
+            return alt2
+    alt_data = DATA / p
+    return alt_data if alt_data.exists() else cand
 JPEG_MAX = 65500
 TRIP_RE = re.compile(r'^[A-Za-z0-9_-]{1,32}$')
 _replace_lock = threading.Lock()

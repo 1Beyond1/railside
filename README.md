@@ -14,7 +14,7 @@
 [![Release](https://img.shields.io/github/v/release/1Beyond1/railside?label=release&color=3ebd8b)](https://github.com/1Beyond1/railside/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-3776ab.svg)](pyproject.toml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-212%20passed-3ebd8b.svg)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-213%20passed-3ebd8b.svg)](.github/workflows/ci.yml)
 
 <br>
 
@@ -101,8 +101,8 @@ flowchart TB
 前往 [GitHub Releases](https://github.com/1Beyond1/railside/releases) 下载 `Railside-win64.zip` 压缩包，解压后**双击 `Railside.exe` 即可启动**（无需安装 Python、无需配置环境、无需编译），浏览器会自动打开本地双屏巡检界面：
 
 - **零数据一键演示**：首次打开空工作区可直接点击「**一键运行合成演示**」，十余秒生成纯程序合成的 3 节编组双趟示例并进入完整双屏对比界面。
-- **选择本机数据进行巡检**：在「**处理新趟**」面板点击「**浏览…**」选择本机原始图像目录（`1.jpg..N.jpg`），或点击「**切换目录…**」指向本机已有的 `数据/` 工作区（含模板与历史趟次），全部原始图像与处理结果仅保存在本机，不上传云端。
-- **默认模板匹配 / 可选外部模型加载**：分割模型权重留空即可通过标准模板对齐与比对完成缺陷检出；如需加载额外分割模型，点击「**浏览…**」选中本地或单独获得的 `.onnx`（轻量 CPU 原生推理，无需 PyTorch）或 `.pt` 权重即可融合对齐或无模板独立识别。
+- **放入即自动检索与批量处理**：把原始相机帧文件夹（`1.jpg..N.jpg`）放入 `数据/原始/`、把历史 `数据/`（含模板 `成品/模板/v*` 与已处理趟次）放入 `数据/`、或将私有 `.onnx`/`.pt` 模型放入 `models/`，启动即**自动扫描并预填全部默认项**，已处理结果直接展示，未处理原图可点击「**一键处理发现的数据**」自动跑完；需要临时更换外部路径时再点「**切换目录…**」或「**浏览…**」手动选择，全部数据均留在本机，不上传云端。
+- **默认模板匹配 / 可选外部模型加载**：分割模型权重留空即可通过标准模板对齐与比对完成缺陷检出；如需加载额外分割模型，将其放入 `models/` 或点击「**浏览…**」选中 `.onnx`（轻量 CPU 原生推理，无需 PyTorch）或 `.pt` 权重即可融合对齐或无模板独立识别。
 
 ---
 
@@ -155,7 +155,7 @@ uv run pytest 源码/tests
 
 ## 工程质量与目录结构
 
-- **自动化测试**：全套 `212` 项自动化测试覆盖拼接、标定、模板构建、分段对齐、匹配、ONNX 分割解码、入库查询、合成缺陷评测、桌面工作区/选择框接口、离线包导出及 `railside demo` 端到端闭环，由 [GitHub Actions CI](.github/workflows/ci.yml) 在每次推送自动验证。
+- **自动化测试**：全套 `213` 项自动化测试覆盖拼接、标定、模板构建、分段对齐、匹配、ONNX 分割解码、入库查询、合成缺陷评测、桌面自动检索/跨工作区路径解析、离线包导出及 `railside demo` 端到端闭环，由 [GitHub Actions CI](.github/workflows/ci.yml) 在每次推送自动验证。
 - **路径隔离与数据合规**：所有运行时数据均通过 `数据/`（或环境变量 `RAILSIDE_DATA`）隔离在 Git 之外，详见 [SECURITY.md](SECURITY.md)。
 
 ```text
@@ -163,7 +163,7 @@ railside/
 ├── .github/workflows/ci.yml   # GitHub Actions 自动化测试流水线
 ├── 源码/
 │   ├── railside/              # 核心算法包与 FastAPI Web 应用（每步骤独立模块）
-│   └── tests/                 # 自动化测试集（212 项，纯合成夹具，不依赖真实图像）
+│   └── tests/                 # 自动化测试集（213 项，纯合成夹具，不依赖真实图像）
 ├── 主数据/                    # 零件类型定义与多维比对阈值表（零件类型.csv）
 ├── docs/assets/               # 脱敏实拍界面展示截图（不含任何原始数据集与运营信息）
 ├── CHANGELOG.md               # 版本变更记录

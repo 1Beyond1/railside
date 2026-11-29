@@ -14,7 +14,7 @@
 [![Release](https://img.shields.io/github/v/release/1Beyond1/railside?label=release&color=3ebd8b)](https://github.com/1Beyond1/railside/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-3776ab.svg)](pyproject.toml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-212%20passed-3ebd8b.svg)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-213%20passed-3ebd8b.svg)](.github/workflows/ci.yml)
 
 <br>
 
@@ -101,8 +101,8 @@ flowchart TB
 Download `Railside-win64.zip` from [GitHub Releases](https://github.com/1Beyond1/railside/releases), extract it, and **double-click `Railside.exe`** to start immediately—**no Python installation, environment setup, or compilation required**:
 
 - **Zero-Data Instant Demo**: On first launch, click **One-Click Synthetic Demo** (`一键运行合成演示`) to generate the 3-car synthetic sample dataset and open the dual-pane inspection viewer in seconds.
-- **Process Local Data Offline**: In the **Process Trip** (`处理新趟`) panel, click **Browse…** to select a local frame directory (`1.jpg..N.jpg`), or switch to an existing local `数据/` workspace directory containing pre-copied templates and trips. All imagery remains strictly offline on your machine.
-- **Template-First / Optional Model Loading**: Leave weights blank to run full template-based alignment, matching, and defect comparison out of the box; optionally browse and load a locally provided `.onnx` (runs natively via CPU `onnxruntime` without PyTorch) or `.pt` segmentation model (`segment`).
+- **Drop-In Auto-Discovery & One-Click Batch Run**: Place raw camera frame folders (`1.jpg..N.jpg`) under `数据/原始/`, copy existing `数据/` workspaces (templates and processed trips) into `数据/`, or place `.onnx`/`.pt` weights in `models/`. On startup, `Railside.exe` **automatically scans, displays existing trips, and pre-fills discovered inputs** with a one-click batch-run option; use **Switch Directory** or **Browse** only when overriding paths manually. All imagery remains strictly offline on your machine.
+- **Template-First / Optional Model Loading**: Leave weights blank to run full template-based alignment, matching, and defect comparison out of the box; drop a `.onnx` file into `models/` (runs natively via CPU `onnxruntime` without PyTorch) or browse to load a local `.onnx`/`.pt` model (`segment`).
 
 ---
 
@@ -155,7 +155,7 @@ uv run pytest 源码/tests
 
 ## Engineering Quality & Layout
 
-- **Automated Verification**: `212` unit, pipeline, ONNX segmentation decode, evaluation, desktop workspace/picker web-API, and end-to-end demo tests automatically verified on every push via [GitHub Actions CI](.github/workflows/ci.yml).
+- **Automated Verification**: `213` unit, pipeline, ONNX segmentation decode, evaluation, desktop auto-discovery/cross-workspace resolution, and end-to-end demo tests automatically verified on every push via [GitHub Actions CI](.github/workflows/ci.yml).
 - **Privacy & Runtime Isolation**: All runtime datasets are strictly isolated under gitignored `数据/` (or `RAILSIDE_DATA`); see [SECURITY.md](SECURITY.md).
 
 ```text
@@ -163,7 +163,7 @@ railside/
 ├── .github/workflows/ci.yml   # GitHub Actions automated test workflow
 ├── 源码/
 │   ├── railside/              # Core Python package & FastAPI web application
-│   └── tests/                 # 212 automated synthetic tests (no real imagery required)
+│   └── tests/                 # 213 automated synthetic tests (no real imagery required)
 ├── 主数据/                    # Master part-type taxonomy & comparison thresholds (零件类型.csv)
 ├── docs/assets/               # Anonymized real UI showcase screenshots (no raw datasets or operator info)
 ├── CHANGELOG.md               # Release history

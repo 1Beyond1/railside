@@ -308,9 +308,9 @@ def write_report(trip, out_dir=None, template_ver=None):
             if tpl and e['bbox_uv'] is not None and tpl.get('head_x') is not None:
                 u0, v0, u1, v1 = box4(e['bbox_uv'])
                 t_box = (u0 + tpl['head_x'], v0, u1 + tpl['head_x'], v1)
-            t_img = _crop_image(resolve_path(tp.get('crop'), *(b for b in (tdir_t, io.ROOT) if b)), raw,
+            t_img = _crop_image(resolve_path(tp.get('crop'), *(b for b in (tdir_t, io.DATA, io.ROOT) if b)), raw,
                                 tpl.get('trip') if tpl else None, t_box) if tpl else None
-            c_img = _crop_image(resolve_path(part.get('crop'), tdir, io.ROOT), raw, trip, bxy)
+            c_img = _crop_image(resolve_path(part.get('crop'), tdir, io.DATA, io.ROOT), raw, trip, bxy)
             figs = []
             for tag, im, cap in (('tpl', t_img, f'模板 {tv or ""}（{(tpl or {}).get("trip", "")}）'), ('trip', c_img, f'本趟 {trip}')):
                 if im is None:

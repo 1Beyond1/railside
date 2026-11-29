@@ -79,8 +79,7 @@ def reader(trip):
 @functools.lru_cache(maxsize=4)
 def _reader(trip_json, _mtime, _size):
     meta = io.read_json(trip_json)
-    src = Path(meta['src_dir'])
-    return Trip(src if src.is_absolute() else io.ROOT / src, cache=32)
+    return Trip(io.resolve_path(meta['src_dir']), cache=32)
 
 
 _preview_lock = threading.Lock()
