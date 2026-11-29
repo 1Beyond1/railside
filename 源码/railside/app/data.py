@@ -103,7 +103,8 @@ def trip_info(trip):
     return {
         'trip': trip, 'train_x0': p.x0, 'train_x1': p.x1, 'head_x': m.get('head_x', p.x0),
         'width': p.width, 'height': p.height, 'n_frames': m.get('n_frames'), 'frame_w': m.get('frame_w', 2000),
-        'dzi': {'url': f'/api/trips/{trip}/dzi.dzi', 'tile': dzi.TILE, 'overlap': dzi.OVERLAP, 'levels': p.max_level + 1},
+        'dzi': {'url': f'/api/trips/{trip}/dzi.dzi', 'tile': dzi.TILE, 'overlap': dzi.OVERLAP,
+                'levels': p.max_level + 1, 'revision': str(p.revision)},
         'cars': cars, 'bad_seams': m.get('bad_seams'),
     }
 
@@ -358,7 +359,7 @@ def overlay(trip):
         else:
             msg = '还没有模板（数据/成品/模板/v*/template.json）和本趟零件识别结果（parts.json），暂无零件框'
     elif source == 'annotation':
-        msg = '模板还没生成，显示的是人工标注（标注/模板%s/零件.json），没有编码和对比状态' % trip
+        msg = '显示人工标注；尚无零件对比结果，不能判断是否正常'
     elif source == 'seg':
         msg = '无标准模板，当前仅显示分割模型识别结果（seg.json）'
     elif len(boxes) < len(recs):

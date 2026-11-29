@@ -2,6 +2,12 @@
 
 All notable changes to `railside` are documented in this file.
 
+## [0.1.5] - 2026-11-29
+
+### Fixed
+- Version tile and overview URLs and disk caches when a trip is restitched, preventing reuse of stale imagery.
+- Label manual annotations as such instead of presenting them as a 100% normal inspection result.
+
 ## [0.1.4] - 2026-11-29
 
 ### Added

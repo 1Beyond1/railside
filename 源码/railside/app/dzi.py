@@ -38,6 +38,7 @@ class Pyramid:
     width: int       # 显示图宽 = x1 - x0
     height: int
     max_level: int
+    revision: int = 0
 
     def level(self, level):
         """第 level 层的缩小倍数和尺寸。"""
@@ -53,7 +54,7 @@ class Pyramid:
                 f'<Size Width="{self.width}" Height="{self.height}"/></Image>')
 
     def cache_dir(self):
-        return io.trip_dir(self.trip) / 'dzi' / f'{self.x0}-{self.x1}'
+        return io.trip_dir(self.trip) / 'dzi' / f'{self.x0}-{self.x1}-{self.revision}'
 
 
 def pyramid(trip):
@@ -66,7 +67,7 @@ def _pyramid(trip, path, _mtime):
     m = io.read_json(path)
     x0, x1 = int(m['train_x0']), int(m['train_x1'])
     w, h = x1 - x0, int(m.get('frame_h', 4096))
-    return Pyramid(trip, x0, x1, w, h, math.ceil(math.log2(max(w, h))))
+    return Pyramid(trip, x0, x1, w, h, math.ceil(math.log2(max(w, h))), _mtime)
 
 
 def reader(trip):

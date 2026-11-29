@@ -224,6 +224,7 @@ function renderOverlay() {
   gBox.replaceChildren(); gAnc.replaceChildren(); gSel.replaceChildren(); S.byCode.clear();
   const ov = S.ov;
   const counts = ov?.counts || { ok: 0, alarm: 0, missing: 0 };
+  $('#okLabel').textContent = ov?.source === 'annotation' ? '人工标注' : '正常';
   $('#cntOk').textContent = counts.ok; $('#cntAlarm').textContent = counts.alarm; $('#cntMissing').textContent = counts.missing;
   $('#cntAnchor').textContent = ov?.anchors?.length || 0;
   const note = $('#overlayNote');
@@ -355,7 +356,15 @@ viewerCmp.addHandler('open', () => { renderTplOverlay(); resyncDual(); });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#viewerCmp')) leader = viewer; }, true);
 document.addEventListener('keydown', () => { leader = viewer; }, true);
 
-function tileSourceFor(trip, info) { return OFF ? offlineTiles(trip) : info.dzi.url; }
+function tileSourceFor(trip, info) {
+  if (OFF) return offlineTiles(trip);
+  const revision = enc(info.dzi.revision);
+  return {
+    width: info.width, height: info.height, tileSize: info.dzi.tile,
+    tileOverlap: info.dzi.overlap, minLevel: 0, maxLevel: info.dzi.levels - 1,
+    getTileUrl: (level, x, y) => `/api/trips/${enc(trip)}/dzi_files/${level}/${x}_${y}.jpg?v=${revision}`,
+  };
+}
 
 function updateCmpUI() {
   const wrap = $('#viewerWrap');
@@ -556,7 +565,7 @@ function bindReadout(el, v, otherV, otherXh, isMain, getInfo, getMap, labelPrefi
     const b = code && (getMap().get(code) || S.byCode.get(code));
     if (b) {
       const wrap = $('#viewerWrap').getBoundingClientRect();
-      const stText = !isMain && effCmpMode() === 'template' ? '标准模板' : (STATUS[b.status] || '');
+      const stText = !isMain && effCmpMode() === 'template' ? '标准模板' : (S.ov?.source === 'annotation' ? '人工标注' : (STATUS[b.status] || ''));
       tip.innerHTML = `<span class="mono">${esc(b.code)}</span> · ${esc(b.type_name || b.type || '')} · ${stText}`;
       tip.style.left = `${Math.min(e.clientX - wrap.left + 14, wrap.width - 240)}px`;
       tip.style.top = `${e.clientY - wrap.top + 14}px`;
@@ -579,7 +588,7 @@ function renderCarbar() {
   const I = S.info, bar = $('#carbar');
   const W = I.width;
   const dpr = window.devicePixelRatio || 1;
-  $('#carbarImg').src = OFF ? `data/${enc(I.trip)}/overview.jpg` : `/api/trips/${enc(I.trip)}/overview.jpg?w=${Math.min(8000, Math.round(bar.clientWidth * dpr))}&h=${Math.round(52 * dpr)}`;
+  $('#carbarImg').src = OFF ? `data/${enc(I.trip)}/overview.jpg` : `/api/trips/${enc(I.trip)}/overview.jpg?w=${Math.min(8000, Math.round(bar.clientWidth * dpr))}&h=${Math.round(52 * dpr)}&v=${enc(I.dzi.revision)}`;
   $('#carbarCars').innerHTML = [...I.cars].sort((a, b) => a.xd - b.xd).map(c =>
     `<div class="car-seg" data-car="${c.car}" style="left:${c.xd / W * 100}%;width:${c.w / W * 100}%">` +
     `<span title="跳到第 ${c.car} 节车（键 ${c.car}）">第 ${c.car} 节</span></div>`).join('');
@@ -726,7 +735,7 @@ function renderStatus() {
     const ok = ov.counts?.ok || 0;
     const pct = tot ? `${fmt(ok / tot * 100, 1)}%` : '—';
     chips.push(`<span class="chip">零件 <b>${tot}</b></span>`);
-    if (tot) chips.push(`<span class="chip ok opt">正常 <b>${pct}</b></span>`);
+    if (tot && ov.source !== 'annotation') chips.push(`<span class="chip ok opt">正常 <b>${pct}</b></span>`);
   }
   if (al) {
     const n = al.rows.length;
@@ -894,7 +903,7 @@ function renderPartsList() {
       `<i class="bar ${b.status}"></i>` +
       `<div><div class="l1"><span class="mono">${esc(b.code)}</span><span>${esc(b.type_name || b.type || '')}</span></div>` +
       `<div class="l2">${esc(sub)}</div></div>` +
-      `<div class="tags"><span class="tag ${b.status}">${STATUS[b.status]}</span></div></div>`;
+      `<div class="tags"><span class="tag ${b.status}">${S.ov?.source === 'annotation' ? '人工标注' : STATUS[b.status]}</span></div></div>`;
   }).join('') + (matched.length > shown.length
     ? `<button type="button" class="ghost load-more" id="btnLoadMore">加载更多（还有 ${matched.length - shown.length} 个）</button>` : '');
 }
@@ -962,7 +971,7 @@ async function openDetail(code, row) {
   $('#detail').hidden = false;
   $('#dCode').textContent = code;
   const st = row?.status || 'ok';
-  $('#dStatus').className = `pill ${st}`; $('#dStatus').textContent = STATUS[st];
+  $('#dStatus').className = `pill ${st}`; $('#dStatus').textContent = S.ov?.source === 'annotation' ? '人工标注' : STATUS[st];
   $('#dLocate').hidden = !row?.rect;
   const body = $('#detailBody');
   if (row?.kind === 'foreign') { body.innerHTML = foreignDetail(row); return; }
@@ -1204,15 +1213,16 @@ function renderSummary(sm, err) {
   const okN = S.ov?.counts?.ok || 0;
   const alN = S.alarms?.rows?.length || 0;
   const rs = reviewStats();
-  const pct = boxes.length ? `${fmt(okN / boxes.length * 100, 1)}%` : '—';
+  const manual = S.ov?.source === 'annotation';
+  const pct = !manual && boxes.length ? `${fmt(okN / boxes.length * 100, 1)}%` : '—';
   const rAlign = sm.align?.residual_px;
   const medPx = rAlign && typeof rAlign === 'object' ? rAlign.median : rAlign;
   const sx = sm.calib?.sx_median ?? (sm.calib?.sx_min != null && sm.calib?.sx_max != null
     ? (sm.calib.sx_min + sm.calib.sx_max) / 2 : null);
 
   let h = '<div class="kpi-grid">' +
-    `<div class="kpi-card ok"><small>识别零件总数</small><b>${fmt(boxes.length)}</b><span class="sub">正常率 ${pct}</span></div>` +
-    `<div class="kpi-card ${alN ? 'warn' : 'ok'}"><small>异常与告警</small><b>${alN}</b><span class="sub">${alN ? `已人工复核 ${rs.done}/${rs.total}` : '全部在阈值内'}</span></div>` +
+    `<div class="kpi-card ok"><small>${manual ? '人工标注数' : '识别零件总数'}</small><b>${fmt(boxes.length)}</b><span class="sub">${manual ? '未进行状态对比' : `正常率 ${pct}`}</span></div>` +
+    `<div class="kpi-card ${alN ? 'warn' : 'ok'}"><small>异常与告警</small><b>${manual ? '—' : alN}</b><span class="sub">${manual ? '未进行状态对比' : (alN ? `已人工复核 ${rs.done}/${rs.total}` : '全部在阈值内')}</span></div>` +
     `<div class="kpi-card tpl"><small>跨趟对齐精度</small><b>${medPx != null ? `${fmt(medPx, 2)} px` : (S.ov?.template_trip === S.trip ? '基准趟' : '—')}</b>` +
     `<span class="sub">${medPx != null ? (sx != null ? `约 ${fmt(medPx * sx, 2)} mm` : '未标定横向比例') : (S.ov?.template_ver ? `模板 ${S.ov.template_ver}` : '未对齐')}</span></div>` +
     `<div class="kpi-card ${sm.qc?.verdict === 'pass' ? 'ok' : ''}">` +
@@ -1223,7 +1233,7 @@ function renderSummary(sm, err) {
   const carStats = buildCarStats();
   if (carStats.length) {
     const maxCar = Math.max(1, ...carStats.map(c => c.ok + c.alarm + c.missing + c.foreign));
-    h += '<div class="sec-title">分车厢巡检统计（点击跳转）</div><div class="bar-list">';
+    h += `<div class="sec-title">${manual ? '分车厢人工标注' : '分车厢巡检统计'}（点击跳转）</div><div class="bar-list">`;
     for (const c of carStats) {
       const tot = c.ok + c.alarm + c.missing;
       const wOk = (c.ok / maxCar * 100).toFixed(1);
@@ -1321,6 +1331,7 @@ $('#summaryBody').addEventListener('click', e => {
 
 function openReport() {
   if (!S.trip || !S.info) return;
+  if (S.ov?.source === 'annotation') { alert('当前仅有人工标注，尚无对比结果，不能生成巡检结论。'); return; }
   const sm = S.summary || {}, ov = S.ov || { boxes: [], counts: {} }, al = S.alarms || { rows: [] };
   const rs = reviewStats();
   const carStats = buildCarStats();

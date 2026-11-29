@@ -152,10 +152,23 @@ def test_dzi_descriptor_and_tiles(client, fake):
         t = client.get(f'/api/trips/T01/dzi_files/{level}/{c}_{row}.jpg')
         assert t.status_code == 200, (level, t.text)
         assert t.headers['content-type'] == 'image/jpeg' and t.content[:2] == JPEG
-    cached = fake['mid'] / 'T01' / 'dzi' / f'{m["train_x0"]}-{m["train_x1"]}' / str(top) / f'{col}_3.jpg'
+    cached = dzi.pyramid('T01').cache_dir() / str(top) / f'{col}_3.jpg'
     assert cached.exists()
     assert client.get(f'/api/trips/T01/dzi_files/{top}/99999_0.jpg').status_code == 404
     assert client.get('/api/trips/T01/overview.jpg?w=800&h=32').content[:2] == JPEG
+
+
+def test_restitched_trip_uses_new_tile_revision(client, fake):
+    import os
+
+    manifest = fake['mid'] / 'T01' / 'manifest.json'
+    first = client.get('/api/trips/T01').json()['dzi']['revision']
+    old_cache = dzi.pyramid('T01').cache_dir()
+    st = manifest.stat()
+    os.utime(manifest, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+    second = client.get('/api/trips/T01').json()['dzi']['revision']
+    assert second != first
+    assert dzi.pyramid('T01').cache_dir() != old_cache
 
 
 def test_overlay_template_trip(client, fake):
