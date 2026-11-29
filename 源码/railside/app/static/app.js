@@ -40,7 +40,7 @@ const ALARM = {
   shift: '位移', shift_mm: '位移', dtheta: '转角', dtheta_deg: '转角', rotation: '转角', missing: '缺失', foreign: '异物',
 };
 const alarmLabel = a => ALARM[a] || a;
-const FOUND = { parent: '父件定位', pixel: '像素匹配', topology: '拓扑补漏', missing: '未找到', template: '模板' };
+const FOUND = { parent: '父件定位', pixel: '像素匹配', topology: '拓扑补漏', seg: '模型分割', missing: '未找到', template: '模板' };
 const JOB = { running: '运行中', ok: '完成', partial: '部分完成', failed: '失败', cancelled: '已取消' };
 const REV_LABEL = { confirmed: '确认故障', ignored: '误报忽略' };
 const fmtDiffArea = v => (v == null || Number.isNaN(+v)) ? '—' : `${+v >= 0 ? '+' : ''}${fmt(+v * 100, 1)}%`;
@@ -172,7 +172,24 @@ for (const v of [viewer, viewerCmp]) {
   });
 }
 
-function showViewerEmpty(text) { const el = $('#viewerEmpty'); el.textContent = text; el.hidden = false; }
+function showViewerEmpty(text) {
+  const el = $('#viewerEmpty');
+  el.textContent = text;
+  el.hidden = false;
+}
+function showEmptyWelcome() {
+  const el = $('#viewerEmpty');
+  if (OFF) return showViewerEmpty('离线包内还没有可浏览的趟次。');
+  el.innerHTML = `<div class="empty-card"><div><b>当前数据目录暂无巡检趟次</b></div>` +
+    `<div style="font-size:12.5px">可直接生成内置合成示例快速体验，或切换到本机已有数据目录 / 在右侧「处理新趟」选择原图目录开始检测。</div>` +
+    `<div class="empty-acts">` +
+    `<button type="button" class="primary" id="btnEmptyDemo">一键运行合成演示</button>` +
+    `<button type="button" class="ghost" id="btnEmptyData">切换本地数据目录…</button>` +
+    `</div></div>`;
+  el.hidden = false;
+  $('#btnEmptyDemo').onclick = triggerDemo;
+  $('#btnEmptyData').onclick = pickWorkspaceDir;
+}
 
 function rectEl(r, cls, code) {
   const el = document.createElementNS(NS, 'rect');
@@ -605,7 +622,11 @@ async function loadTrips(keep) {
   renderTripSwitch();
   if (keep && S.trip) return;
   if (!trips.length) {
-    showViewerEmpty('还没有可浏览的趟次。到右侧「处理新趟」填原图目录，跑完拼接后这里会出现。');
+    S.trip = null; S.info = null; S.ov = null; S.alarms = null; S.summary = null;
+    viewer.close(); viewerCmp.close(); loadedCmpKey = null;
+    renderOverlay(); renderAlarms(); renderPartsFilterOpts(); renderPartsList(); renderStatus();
+    $('#summaryBody').innerHTML = '';
+    showEmptyWelcome();
     setTab('process');
     return;
   }
@@ -1389,11 +1410,72 @@ $('#btnHelp').onclick = () => { $('#helpModal').hidden = false; };
 $('#btnCloseHelp').onclick = () => { $('#helpModal').hidden = true; };
 $('#helpModal').addEventListener('click', e => { if (e.target === $('#helpModal')) $('#helpModal').hidden = true; });
 
-/* ---------------- 处理新趟 ---------------- */
+/* ---------------- 处理新趟与工作区 ---------------- */
+
+async function refreshWorkspace() {
+  if (OFF) return;
+  try {
+    const ws = await api('/api/workspace');
+    $('#wsPath').textContent = ws.data_dir || '—';
+    $('#tplList').innerHTML = (ws.templates || []).map(v => `<option value="${esc(v)}">`).join('');
+    $('#modelList').innerHTML = (ws.models || []).map(m => `<option value="${esc(m)}">`).join('');
+  } catch { /* 忽略 */ }
+}
+
+async function pickWorkspaceDir() {
+  const msg = $('#runMsg');
+  msg.textContent = '';
+  try {
+    const r = await post('/api/pick', { kind: 'data_dir' });
+    if (r.cancelled || !r.path) return;
+    await post('/api/workspace', { data_dir: r.path });
+    await refreshWorkspace();
+    S.trip = null;
+    await loadTrips(false);
+  } catch (err) {
+    msg.textContent = err.message;
+    setTab('process');
+  }
+}
+
+async function triggerDemo() {
+  const msg = $('#runMsg');
+  msg.textContent = '';
+  setTab('process');
+  const btn = $('#btnRunDemo');
+  btn.disabled = true;
+  try {
+    await post('/api/demo', { force: true });
+    refreshJobs();
+  } catch (err) {
+    msg.textContent = err.message;
+  } finally { btn.disabled = false; }
+}
+
+$('#btnPickDataDir').onclick = pickWorkspaceDir;
+$('#btnRunDemo').onclick = triggerDemo;
+$('#btnPickSrc').onclick = async () => {
+  const msg = $('#runMsg'); msg.textContent = '';
+  try {
+    const r = await post('/api/pick', { kind: 'src' });
+    if (r.cancelled || !r.path) return;
+    const f = $('#runForm');
+    f.src.value = r.path;
+    if (!f.trip.value.trim() && r.suggested_trip) f.trip.value = r.suggested_trip;
+  } catch (err) { msg.textContent = err.message; }
+};
+$('#btnPickWeights').onclick = async () => {
+  const msg = $('#runMsg'); msg.textContent = '';
+  try {
+    const r = await post('/api/pick', { kind: 'weights' });
+    if (r.cancelled || !r.path) return;
+    $('#runForm').elements.namedItem('weights').value = r.path;
+  } catch (err) { msg.textContent = err.message; }
+};
 
 $('#runForm').addEventListener('submit', async e => {
   e.preventDefault();
-  const f = e.target, btn = f.querySelector('button'), msg = $('#runMsg');
+  const f = e.target, btn = f.querySelector('button[type="submit"]'), msg = $('#runMsg');
   msg.textContent = ''; btn.disabled = true;
   try {
     await post('/api/run', { src: f.src.value, trip: f.trip.value,
@@ -1415,14 +1497,25 @@ async function refreshJobs() {
     `<div class="job"><div class="job-head"><span class="pill ${j.status}">${JOB[j.status]}</span>` +
     `<span class="mono">${esc(j.trip)}</span><span class="meta">${fmt(j.elapsed, 1)} s${j.rc != null ? ` · 退出码 ${j.rc}` : ''}</span></div>` +
     `<pre>${esc(j.log.join('\n') || '（还没有输出）')}</pre></div>`).join('')
-    : '<div class="empty"><b>还没有任务</b><small>填上面的表单开始处理一趟新数据</small></div>';
+    : '<div class="empty"><b>还没有任务</b><small>选原图目录开始处理，或点上方「运行合成演示」</small></div>';
   $$('#jobList pre').forEach(p => { p.scrollTop = p.scrollHeight; });
-  let finished = false;
+  let finishedTrip = null, finishedDemo = false;
   for (const j of runs) {
     if (j.status === 'running') S.seenRunning.add(j.id);
-    else if (S.seenRunning.delete(j.id) && ['ok', 'partial'].includes(j.status)) finished = true;
+    else if (S.seenRunning.delete(j.id) && ['ok', 'partial'].includes(j.status)) {
+      if (j.meta?.demo) finishedDemo = true;
+      else finishedTrip = j.trip;
+    }
   }
-  if (finished) loadTrips(true);
+  if (finishedDemo || finishedTrip) {
+    await refreshWorkspace();
+    if (finishedDemo || !S.trip) {
+      await loadTrips(false);
+    } else {
+      await loadTrips(true);
+      if (S.trips.some(t => t.trip === finishedTrip)) selectTrip(finishedTrip);
+    }
+  }
   if (runs.some(j => j.status === 'running')) S.jobsTimer = setTimeout(refreshJobs, 1500);
 }
 
@@ -1500,5 +1593,7 @@ if (OFF) {
   $$('.side-tabs button[data-tab="process"], .side-tabs button[data-tab="chat"], #pane-process, #pane-chat')
     .forEach(el => { el.hidden = true; });
   if (OFF.hasOcr) $('#ocrLink').hidden = false;
+} else {
+  refreshWorkspace();
 }
 loadTrips();

@@ -39,8 +39,8 @@ def step_ready(step):
 
 
 def command(step, argv):
-    """子进程命令；与 `uv run railside <步骤>` 等价，用当前解释器，不依赖 PATH。"""
-    return [sys.executable, '-m', 'railside.cli', step, *argv]
+    """子进程命令；与 `uv run railside <步骤>` 等价（冻结环境用 `--cli`），不依赖 PATH。"""
+    return io.cli_command(step, *argv)
 
 
 class Job:

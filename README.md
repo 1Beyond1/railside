@@ -14,7 +14,7 @@
 [![Release](https://img.shields.io/github/v/release/1Beyond1/railside?label=release&color=3ebd8b)](https://github.com/1Beyond1/railside/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-3776ab.svg)](pyproject.toml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-167%20passed-3ebd8b.svg)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-212%20passed-3ebd8b.svg)](.github/workflows/ci.yml)
 
 <br>
 
@@ -96,7 +96,17 @@ flowchart TB
 
 ---
 
-## 30 秒快速体验（无需真实数据）
+## 开箱即用：Windows 绿色免安装桌面版（零数据可用）
+
+前往 [GitHub Releases](https://github.com/1Beyond1/railside/releases) 下载 `Railside-win64.zip` 压缩包，解压后**双击 `Railside.exe` 即可启动**（无需安装 Python、无需配置环境、无需编译），浏览器会自动打开本地双屏巡检界面：
+
+- **零数据一键演示**：首次打开空工作区可直接点击「**一键运行合成演示**」，十余秒生成纯程序合成的 3 节编组双趟示例并进入完整双屏对比界面。
+- **选择本机数据进行巡检**：在「**处理新趟**」面板点击「**浏览…**」选择本机原始图像目录（`1.jpg..N.jpg`），或点击「**切换目录…**」指向本机已有的 `数据/` 工作区（含模板与历史趟次），全部原始图像与处理结果仅保存在本机，不上传云端。
+- **默认模板匹配 / 可选外部模型加载**：分割模型权重留空即可通过标准模板对齐与比对完成缺陷检出；如需加载额外分割模型，点击「**浏览…**」选中本地或单独获得的 `.onnx`（轻量 CPU 原生推理，无需 PyTorch）或 `.pt` 权重即可融合对齐或无模板独立识别。
+
+---
+
+## 从源码运行与 30 秒快速体验（无需真实数据）
 
 需要 Python 3.12+ 与 [uv](https://docs.astral.sh/uv/)：
 
@@ -117,7 +127,7 @@ uv run railside app
 uv run pytest 源码/tests
 ```
 
-> **关于深度学习可选依赖**：`pyproject.toml` 默认包含 `dl` 依赖组（`ultralytics`，用于多尺度 YOLO-seg 分割训练/推理与 SAM 2.1 框提示预标注；模型权重不随本仓库分发）。仅使用模板对齐匹配与 Web/MCP 服务时，推荐 `uv sync --no-group dl`。
+> **关于深度学习与轻量推理**：`railside` 默认采用纯模板对齐匹配，无需权重即可完成全流程检出与比对；若需启用分割识别，桌面绿色版内置轻量 `onnxruntime` 后端可直接加载本地 `.onnx` 模型（无需安装 PyTorch），源码环境亦可通过 `dl` 可选依赖组（`ultralytics`）运行 `.pt` 训练与推理。模型权重不随公共仓库及 Release 分发。
 
 ---
 
@@ -137,7 +147,7 @@ uv run pytest 源码/tests
 | **缺陷比对** | `railside compare` | 检出缺失、毫米级位移、转角（Δθ）、外观差异与零件框外异物告警 |
 | **离线报告** | `railside report` | 输出单趟独立静态 HTML 报告与局部对比图 |
 | **一键流水线** | `railside run <原图目录> --trip <趟号>` | 从原始帧到入库与报告端到端执行 |
-| **双屏应用** | `railside app [--export <目录>]` | 启动 FastAPI + OpenSeadragon 双屏对比界面，或导出零依赖只读离线浏览包 |
+| **双屏应用** | `railside app [--open] [--export <目录>]` | 启动 FastAPI + OpenSeadragon 双屏对比界面（可选 `--open` 自动打开浏览器），或导出零依赖只读离线浏览包 |
 | **脱敏演示** | `railside demo [--out <目录>]` | 快速生成纯程序合成 3 节编组双趟示例数据并走通全流程 |
 | **智能体接口** | `railside agent` / `mcp` | 命令行对话与标准 MCP（stdio）工具服务，详见 [agent_mcp.md](源码/railside/agent_mcp.md) |
 
@@ -145,7 +155,7 @@ uv run pytest 源码/tests
 
 ## 工程质量与目录结构
 
-- **自动化测试**：全套 `167` 项自动化测试覆盖拼接、标定、模板构建、分段对齐、匹配、入库查询、合成缺陷评测、Web 接口、离线包导出及 `railside demo` 端到端闭环，由 [GitHub Actions CI](.github/workflows/ci.yml) 在每次推送自动验证。
+- **自动化测试**：全套 `212` 项自动化测试覆盖拼接、标定、模板构建、分段对齐、匹配、ONNX 分割解码、入库查询、合成缺陷评测、桌面工作区/选择框接口、离线包导出及 `railside demo` 端到端闭环，由 [GitHub Actions CI](.github/workflows/ci.yml) 在每次推送自动验证。
 - **路径隔离与数据合规**：所有运行时数据均通过 `数据/`（或环境变量 `RAILSIDE_DATA`）隔离在 Git 之外，详见 [SECURITY.md](SECURITY.md)。
 
 ```text
@@ -153,7 +163,7 @@ railside/
 ├── .github/workflows/ci.yml   # GitHub Actions 自动化测试流水线
 ├── 源码/
 │   ├── railside/              # 核心算法包与 FastAPI Web 应用（每步骤独立模块）
-│   └── tests/                 # 自动化测试集（167 项，纯合成夹具，不依赖真实图像）
+│   └── tests/                 # 自动化测试集（212 项，纯合成夹具，不依赖真实图像）
 ├── 主数据/                    # 零件类型定义与多维比对阈值表（零件类型.csv）
 ├── docs/assets/               # 脱敏实拍界面展示截图（不含任何原始数据集与运营信息）
 ├── CHANGELOG.md               # 版本变更记录

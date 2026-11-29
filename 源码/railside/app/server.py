@@ -1,9 +1,12 @@
 """FastAPI 路由。接口一览见同目录 README.md。出错一律返回 {"error": "..."}。"""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import hmac
 import ipaddress
 import os
 from pathlib import Path
+import re
+import sys
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -16,6 +19,7 @@ from .. import io
 STATIC = Path(__file__).parent / 'static'
 TILE_CACHE = {'Cache-Control': 'public, max-age=86400'}
 ALLOWED_WEIGHT_EXTS = {'.pt', '.onnx'}
+_PICK_POOL = ThreadPoolExecutor(max_workers=1)
 
 
 class Unauthorized(Exception):
@@ -52,7 +56,7 @@ def _allowed_models_dirs() -> list[Path]:
     return dirs
 
 
-def _validate_weights(raw: str) -> str:
+def _validate_weights(raw: str, picked_weights: set[Path] | None = None) -> str:
     if _is_unc_path(raw):
         raise data.BadRequest('分割权重路径不允许使用网络共享/UNC 路径')
     s = raw.strip().strip('"').strip("'")
@@ -62,11 +66,97 @@ def _validate_weights(raw: str) -> str:
         raise data.BadRequest(f'分割权重仅支持 .pt 或 .onnx 文件：{wp.name}')
     rp = wp.resolve()
     allowed = _allowed_models_dirs()
-    if not any(rp.is_relative_to(d) for d in allowed):
+    in_picked = picked_weights is not None and rp in picked_weights
+    if not in_picked and not any(rp.is_relative_to(d) for d in allowed):
         raise data.BadRequest(f'分割权重必须位于允许的模型目录内（models/ 或 RAILSIDE_MODELS_DIR）：{wp}')
     if not rp.is_file():
         raise data.BadRequest(f'分割权重文件不存在：{wp}')
     return str(rp)
+
+
+def _clear_caches():
+    data._read.cache_clear()
+    data._crop.cache_clear()
+    dzi._pyramid.cache_clear()
+    dzi._reader.cache_clear()
+
+
+def _list_templates() -> list[str]:
+    tpl_root = io.OUT / '模板'
+    if not tpl_root.is_dir():
+        return []
+    vers = [p.name for p in tpl_root.glob('v*') if re.fullmatch(r'v\d+', p.name) and (p / 'template.json').is_file()]
+    return sorted(vers, key=lambda v: int(v[1:]), reverse=True)
+
+
+def _list_models() -> list[str]:
+    mdir = io.ROOT / 'models'
+    if not mdir.is_dir():
+        return []
+    out = []
+    for p in sorted(mdir.rglob('*')):
+        if p.is_file() and p.suffix.lower() in ALLOWED_WEIGHT_EXTS:
+            try:
+                out.append(p.relative_to(io.ROOT).as_posix())
+            except ValueError:
+                out.append(str(p))
+    return out
+
+
+def _workspace_info() -> dict:
+    return {
+        'root': str(io.ROOT),
+        'data_dir': str(io.DATA),
+        'frozen': bool(getattr(sys, 'frozen', False)),
+        'templates': _list_templates(),
+        'models': _list_models(),
+        'trips': data.list_trips(),
+    }
+
+
+def _pick_dialog_tk(kind: str, initial_dir: str | None = None) -> str:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        try:
+            root.attributes('-topmost', True)
+        except tk.TclError:
+            pass
+        if kind == 'weights':
+            chosen = filedialog.askopenfilename(
+                parent=root,
+                title='选择分割模型权重（.onnx / .pt）',
+                initialdir=initial_dir or str(io.ROOT),
+                filetypes=[('模型权重 (*.onnx, *.pt)', '*.onnx *.pt'),
+                           ('ONNX 模型 (*.onnx)', '*.onnx'),
+                           ('PyTorch 权重 (*.pt)', '*.pt'),
+                           ('所有文件', '*.*')],
+            )
+        else:
+            title = '选择工作区数据目录（包含 中间/ 与 成品/）' if kind == 'data_dir' else '选择原图目录（含 1.jpg..N.jpg）'
+            chosen = filedialog.askdirectory(parent=root, title=title, initialdir=initial_dir or str(io.ROOT))
+        return chosen or ''
+    finally:
+        root.destroy()
+
+
+def _pick_dialog(kind: str, initial_dir: str | None = None) -> str:
+    return _PICK_POOL.submit(_pick_dialog_tk, kind, initial_dir).result()
+
+
+def _has_numeric_jpg(p: Path) -> bool:
+    try:
+        return any(f.is_file() and f.suffix.lower() == '.jpg' and f.stem.isdigit() for f in p.iterdir())
+    except OSError:
+        return False
+
+
+def _suggest_trip(src_dir: Path) -> str:
+    cand = src_dir.parent.name if src_dir.name.lower() == 'camimg' and src_dir.parent else src_dir.name
+    return cand if data.TRIP_RE.fullmatch(cand or '') else ''
 
 
 class RunReq(BaseModel):
@@ -79,6 +169,18 @@ class RunReq(BaseModel):
 class AgentReq(BaseModel):
     trip: str
     message: str
+
+
+class WorkspaceReq(BaseModel):
+    data_dir: str
+
+
+class DemoReq(BaseModel):
+    force: bool = True
+
+
+class PickReq(BaseModel):
+    kind: str
 
 
 def _err(status):
@@ -113,6 +215,7 @@ def create_app(host: str = '127.0.0.1', token: str | None = None):
 
     app = FastAPI(title='railside 走行部侧面巡检', docs_url='/api/docs', redoc_url=None,
                   openapi_url='/api/openapi.json', lifespan=_lifespan)
+    picked_weights: set[Path] = set()
     app.add_exception_handler(data.BadRequest, _err(400))
     app.add_exception_handler(Unauthorized, _err(401))
     app.add_exception_handler(Forbidden, _err(403))
@@ -211,12 +314,68 @@ def create_app(host: str = '127.0.0.1', token: str | None = None):
         if template and not data.TRIP_RE.fullmatch(template):
             raise data.BadRequest(f'模板版本不合法：{template!r}（如 v1）')
         weights_raw = (req.weights or '').strip().strip('"').strip("'")
-        weights = _validate_weights(weights_raw) if weights_raw else ''
+        weights = _validate_weights(weights_raw, picked_weights) if weights_raw else ''
         argv = [str(src), '--trip', trip] + (['--template', template] if template else [])
         if weights:
             argv += ['--weights', weights]
         return jobs.start('run', 'run', argv, trip,
                           {'src': str(src), 'weights': weights or None, 'template': template or None}).view()
+
+    @app.get('/api/workspace')
+    def get_workspace():
+        return _workspace_info()
+
+    @app.post('/api/workspace')
+    def set_workspace(req: WorkspaceReq, request: Request):
+        _check_write_auth(request)
+        if _is_unc_path(req.data_dir):
+            raise data.BadRequest('工作区数据目录不允许使用网络共享/UNC 路径')
+        p = Path(req.data_dir.strip().strip('"').strip("'"))
+        if not p.is_dir():
+            raise data.BadRequest(f'工作区数据目录不存在：{p}')
+        io.set_data_dir(p)
+        _clear_caches()
+        return _workspace_info()
+
+    @app.post('/api/demo')
+    def start_demo(req: DemoReq, request: Request):
+        _check_write_auth(request)
+        argv = ['--force'] if req.force else []
+        return jobs.start('run', 'demo', argv, 'DEMO', {'demo': True, 'force': req.force}).view()
+
+    @app.post('/api/pick')
+    def pick_path(req: PickReq, request: Request):
+        _check_write_auth(request)
+        if not is_local:
+            raise Forbidden('非回环远程访问不支持弹出本机文件选择框，请直接填写本机路径')
+        kind = (req.kind or '').strip()
+        if kind not in ('src', 'weights', 'data_dir'):
+            raise data.BadRequest(f'不支持的选择类型：{kind!r}')
+        init = str(io.DATA if kind == 'data_dir' else (io.ROOT / 'models' if kind == 'weights' and (io.ROOT / 'models').is_dir() else io.ROOT))
+        try:
+            chosen = _pick_dialog(kind, init)
+        except Exception as e:
+            raise data.BadRequest(f'无法打开系统文件选择框：{e}')
+        if not chosen:
+            return {'cancelled': True, 'path': ''}
+        if _is_unc_path(chosen):
+            raise data.BadRequest('不允许选择网络共享/UNC 路径')
+        rp = Path(chosen).resolve()
+        if kind == 'weights':
+            if rp.suffix.lower() not in ALLOWED_WEIGHT_EXTS:
+                raise data.BadRequest(f'分割权重仅支持 .pt 或 .onnx 文件：{rp.name}')
+            if not rp.is_file():
+                raise data.BadRequest(f'分割权重文件不存在：{rp}')
+            picked_weights.add(rp)
+            return {'cancelled': False, 'path': str(rp)}
+        if not rp.is_dir():
+            raise data.BadRequest(f'所选目录不存在：{rp}')
+        if kind == 'src':
+            suggested_dir = rp
+            if not _has_numeric_jpg(rp) and (rp / 'camImg').is_dir() and _has_numeric_jpg(rp / 'camImg'):
+                suggested_dir = (rp / 'camImg').resolve()
+            return {'cancelled': False, 'path': str(suggested_dir), 'suggested_trip': _suggest_trip(suggested_dir)}
+        return {'cancelled': False, 'path': str(rp)}
 
     @app.post('/api/agent')
     def agent(req: AgentReq, request: Request):

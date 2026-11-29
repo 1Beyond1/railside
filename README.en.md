@@ -14,7 +14,7 @@
 [![Release](https://img.shields.io/github/v/release/1Beyond1/railside?label=release&color=3ebd8b)](https://github.com/1Beyond1/railside/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-3776ab.svg)](pyproject.toml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-167%20passed-3ebd8b.svg)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-212%20passed-3ebd8b.svg)](.github/workflows/ci.yml)
 
 <br>
 
@@ -96,7 +96,17 @@ flowchart TB
 
 ---
 
-## 30-Second Quickstart (No Real Data Needed)
+## Standalone Desktop App (Windows Portable · Zero Setup)
+
+Download `Railside-win64.zip` from [GitHub Releases](https://github.com/1Beyond1/railside/releases), extract it, and **double-click `Railside.exe`** to start immediately—**no Python installation, environment setup, or compilation required**:
+
+- **Zero-Data Instant Demo**: On first launch, click **One-Click Synthetic Demo** (`一键运行合成演示`) to generate the 3-car synthetic sample dataset and open the dual-pane inspection viewer in seconds.
+- **Process Local Data Offline**: In the **Process Trip** (`处理新趟`) panel, click **Browse…** to select a local frame directory (`1.jpg..N.jpg`), or switch to an existing local `数据/` workspace directory containing pre-copied templates and trips. All imagery remains strictly offline on your machine.
+- **Template-First / Optional Model Loading**: Leave weights blank to run full template-based alignment, matching, and defect comparison out of the box; optionally browse and load a locally provided `.onnx` (runs natively via CPU `onnxruntime` without PyTorch) or `.pt` segmentation model (`segment`).
+
+---
+
+## Run from Source · 30-Second Quickstart (No Real Data Needed)
 
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/):
 
@@ -117,7 +127,7 @@ Run the automated test suite:
 uv run pytest 源码/tests
 ```
 
-> **Optional Deep-Learning Dependencies**: `pyproject.toml` includes a `dl` group (`ultralytics` for multi-scale YOLO-seg training/inference and SAM 2.1 pre-labeling; model weights are not distributed). Use `uv sync --no-group dl` for the core matching, web UI, and MCP workflow.
+> **Template Matching & Optional Segmentation**: `railside` completes full inspection and defect detection out of the box via template alignment and matching without model weights. When segmentation weights are provided, the portable desktop build runs `.onnx` models natively via `onnxruntime` (no PyTorch required), while source setups can use the optional `dl` group (`ultralytics`) for `.pt` training/inference. No trained model weights are distributed in this repository or its public releases.
 
 ---
 
@@ -137,7 +147,7 @@ uv run pytest 源码/tests
 | **Comparison** | `railside compare` | Flags missing parts, millimeter displacement, angular rotation (`Δθ`), appearance drift, and foreign objects |
 | **HTML Report** | `railside report` | Exports standalone per-trip HTML summary reports with part crops |
 | **End-to-End** | `railside run <raw-dir> --trip <id>` | Runs the complete pipeline from raw frames to database and HTML report |
-| **Web Viewer** | `railside app [--export <dir>]` | Launches the FastAPI + OpenSeadragon dual-pane viewer or exports a standalone offline bundle |
+| **Web Viewer** | `railside app [--open] [--export <dir>]` | Launches the FastAPI + OpenSeadragon dual-pane viewer (optionally `--open` browser), or exports a standalone offline bundle |
 | **Synthetic Demo** | `railside demo [--out <dir>]` | Generates a 100% synthetic 3-car dataset and executes the entire pipeline end-to-end |
 | **Agent / MCP** | `railside agent` / `mcp` | Natural-language CLI inspection agent and MCP `stdio` server (see [agent_mcp.md](源码/railside/agent_mcp.md)) |
 
@@ -145,7 +155,7 @@ uv run pytest 源码/tests
 
 ## Engineering Quality & Layout
 
-- **Automated Verification**: `167` unit, pipeline, evaluation, web-API, and end-to-end demo tests automatically verified on every push via [GitHub Actions CI](.github/workflows/ci.yml).
+- **Automated Verification**: `212` unit, pipeline, ONNX segmentation decode, evaluation, desktop workspace/picker web-API, and end-to-end demo tests automatically verified on every push via [GitHub Actions CI](.github/workflows/ci.yml).
 - **Privacy & Runtime Isolation**: All runtime datasets are strictly isolated under gitignored `数据/` (or `RAILSIDE_DATA`); see [SECURITY.md](SECURITY.md).
 
 ```text
@@ -153,7 +163,7 @@ railside/
 ├── .github/workflows/ci.yml   # GitHub Actions automated test workflow
 ├── 源码/
 │   ├── railside/              # Core Python package & FastAPI web application
-│   └── tests/                 # 167 automated synthetic tests (no real imagery required)
+│   └── tests/                 # 212 automated synthetic tests (no real imagery required)
 ├── 主数据/                    # Master part-type taxonomy & comparison thresholds (零件类型.csv)
 ├── docs/assets/               # Anonymized real UI showcase screenshots (no raw datasets or operator info)
 ├── CHANGELOG.md               # Release history

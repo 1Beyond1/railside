@@ -112,8 +112,8 @@ def _skip(step, why):
 
 
 def _spawn(argv):
-    """跑一个子进程：python -m railside.cli <argv>。返回 (rc, stdout, stderr)。测试里 monkeypatch 它。"""
-    cmd = [sys.executable, '-m', 'railside.cli', *argv]
+    """跑一个子进程：python -m railside.cli <argv>（冻结环境自动改用 --cli）。返回 (rc, stdout, stderr)。测试里 monkeypatch 它。"""
+    cmd = io.cli_command(*argv)
     env = {**os.environ, 'PYTHONIOENCODING': 'utf-8', 'PYTHONUTF8': '1',
            'RAILSIDE_ROOT': str(io.ROOT), 'RAILSIDE_DATA': str(io.DATA)}
     p = subprocess.run(cmd, cwd=str(io.ROOT), env=env, capture_output=True, text=True,
@@ -163,6 +163,8 @@ def run_step(step, argv):
 
 
 def _say(msg):
+    if sys.stdout is None:
+        return
     try:
         sys.stdout.reconfigure(encoding='utf-8')
     except AttributeError:

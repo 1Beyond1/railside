@@ -31,6 +31,16 @@ ACCEPT_TOP = 0.55                    # 第一层父件：真匹配 126/126 ≥ 0
 ACCEPT_PIXEL = 0.65                  # 第二层子件小窗：真匹配 100% 通过，错位置 0.5%
 ACCEPT_PARENT = 0.70                 # 第三层大窗：窗口大、错位置峰更高，门槛反而比第二层高；真 99.9%，错 1.2%
 SEG_IOMIN = 0.30                     # 和分割检出配对的交集/较小面积
+CLS_ALIASES = {                      # 细分分割类别 → 模板通用类别（单向归并，避免细分类之间互相串配）
+    'AXLE_BLIND': 'AXLE_END',
+    'AXLE_SPEED': 'AXLE_END',
+    'AXLE_GROUND': 'AXLE_END',
+    'LINKAGE': 'LINK',
+}
+
+
+def _cls_matches(det_cls, tpl_type):
+    return det_cls == tpl_type or CLS_ALIASES.get(det_cls) == tpl_type or CLS_ALIASES.get(tpl_type) == det_cls
 COARSE_MAX = 900                     # 局部图长边超过这个值就降采样粗搜
 CENTRAL = 512                        # 粗搜后全分辨率精修用的中心块边长
 
@@ -319,7 +329,7 @@ def run(args):
         it = inst[i]
         best, bi = SEG_IOMIN, None
         for j, det in enumerate(dets):
-            if used[j] or det.get('cls') != it['type']:
+            if used[j] or not _cls_matches(det.get('cls'), it['type']):
                 continue
             v = _iom(it['bbox_xy'], det['bbox_xy'])
             if v > best:
@@ -333,6 +343,8 @@ def run(args):
             it['match_score'] = round(float(det.get('score') or 0), 4)
         it['found_by'] = 'seg'
         it['seg_score'] = det.get('score')
+        if det.get('cls') and det.get('cls') != it['type']:
+            it['seg_cls'] = det.get('cls')
         it['poly_xy'] = _round_poly(poly)
         it['bbox_xy'] = poly_bbox(poly)
         it['_c'] = _poly_center(poly)

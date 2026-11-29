@@ -4,6 +4,7 @@
 imgsz×imgsz 块，覆盖趟坐标 (imgsz·s)² 的范围；横纵都滑、重叠 25%。
 窗口文件名 <趟>_s<s>_x<x0 七位>_y<y0 四位>.jpg；窗口内像素 (px, py) 对应趟坐标 (wx0 + s·px, wy0 + s·py)。
 """
+import ast
 import csv
 import hashlib
 import json
@@ -343,11 +344,168 @@ def merge_dets(dets, thr=MERGE_IOMIN):
     return sorted(keep, key=lambda d: (d['bbox_xy'][0], d['bbox_xy'][1]))
 
 
+def _parse_onnx_names(raw, n_classes):
+    """解析 ONNX 元数据中的类别字典/列表；缺失时按主数据或编号兜底。"""
+    if isinstance(raw, str) and raw.strip():
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            try:
+                obj = ast.literal_eval(raw)
+            except (ValueError, SyntaxError):
+                obj = None
+        if isinstance(obj, dict):
+            return [str(obj[k]) for k in sorted(obj, key=lambda x: int(x))]
+        if isinstance(obj, (list, tuple)):
+            return [str(v) for v in obj]
+    tab = type_table()
+    if tab and len(tab) >= n_classes:
+        return list(tab)[:n_classes]
+    return [f'C{i}' for i in range(n_classes)]
+
+
+def _decode_yolo_seg(out0, out1, conf, cls_ids, size, iou_thr=0.7):
+    """解码单张 YOLO-seg ONNX 输出为 (masks_bool, cls_ids, scores)。"""
+    pred = out0 if out0.shape[0] > out0.shape[1] else out0.T
+    nm = int(out1.shape[0])
+    nc = int(pred.shape[1] - 4 - nm)
+    if nc <= 0:
+        return np.zeros((0, size, size), bool), [], []
+    scores = pred[:, 4:4 + nc]
+    cids = scores.argmax(1)
+    confs = scores[np.arange(len(cids)), cids]
+    keep = confs >= float(conf)
+    if cls_ids is not None:
+        keep &= np.isin(cids, list(cls_ids))
+    if not keep.any():
+        return np.zeros((0, size, size), bool), [], []
+
+    b, c, k, mc = pred[keep, :4], confs[keep], cids[keep], pred[keep, 4 + nc:]
+    x1, y1 = b[:, 0] - b[:, 2] / 2.0, b[:, 1] - b[:, 3] / 2.0
+    x2, y2 = b[:, 0] + b[:, 2] / 2.0, b[:, 1] + b[:, 3] / 2.0
+    # 类偏移做分组 NMS，对齐 ultralytics agnostic=False 语义
+    xywh_off = np.column_stack([x1 + k * (size * 4.0), y1 + k * (size * 4.0), b[:, 2], b[:, 3]])
+    raw_idx = cv2.dnn.NMSBoxes(xywh_off.tolist(), c.tolist(), float(conf), float(iou_thr))
+    if len(raw_idx) == 0:
+        return np.zeros((0, size, size), bool), [], []
+    idxs = np.asarray(raw_idx).reshape(-1)
+    mh, mw = int(out1.shape[1]), int(out1.shape[2])
+    protos = out1.reshape(nm, mh * mw)
+    masks, kept_cls, kept_conf = [], [], []
+    for i in idxs:
+        bx1 = max(0, int(np.floor(x1[i])))
+        by1 = max(0, int(np.floor(y1[i])))
+        bx2 = min(size, int(np.ceil(x2[i])))
+        by2 = min(size, int(np.ceil(y2[i])))
+        if bx2 <= bx1 or by2 <= by1:
+            continue
+        logit = (mc[i] @ protos).reshape(mh, mw)
+        up = cv2.resize(logit, (size, size), interpolation=cv2.INTER_LINEAR) > 0.0
+        m = np.zeros((size, size), bool)
+        m[by1:by2, bx1:bx2] = up[by1:by2, bx1:bx2]
+        masks.append(m)
+        kept_cls.append(int(k[i]))
+        kept_conf.append(float(c[i]))
+    if not masks:
+        return np.zeros((0, size, size), bool), [], []
+    return np.stack(masks, axis=0), kept_cls, kept_conf
+
+
+class _OnnxSegBackend:
+    """无 PyTorch/ultralytics 依赖的轻量 ONNXRuntime 分割推理后端（CPU）。"""
+
+    def __init__(self, weights):
+        try:
+            import onnxruntime as ort
+        except ModuleNotFoundError as e:
+            raise SystemExit(
+                '推理 .onnx 模型需要安装 onnxruntime（请使用绿色桌面版或执行 pip install onnxruntime）'
+            ) from e
+        self.sess = ort.InferenceSession(str(weights), providers=['CPUExecutionProvider'])
+        inp = self.sess.get_inputs()[0]
+        self.input_name = inp.name
+        ishape = inp.shape
+        self.batch_fixed = ishape[0] if isinstance(ishape[0], int) and ishape[0] > 0 else None
+        self.in_h = int(ishape[2]) if len(ishape) >= 4 and isinstance(ishape[2], int) else None
+        self.in_w = int(ishape[3]) if len(ishape) >= 4 and isinstance(ishape[3], int) else None
+        oshapes = [o.shape for o in self.sess.get_outputs()]
+        nm = int(oshapes[1][1]) if len(oshapes) >= 2 and isinstance(oshapes[1][1], int) else 32
+        nc = 0
+        if len(oshapes) >= 1 and len(oshapes[0]) == 3:
+            d1, d2 = oshapes[0][1], oshapes[0][2]
+            feat_dim = d1 if isinstance(d1, int) and (not isinstance(d2, int) or d1 < d2) else d2
+            if isinstance(feat_dim, int):
+                nc = max(0, feat_dim - 4 - nm)
+        meta = self.sess.get_modelmeta().custom_metadata_map or {}
+        sj = Path(weights).with_suffix('.names.json')
+        raw_names = sj.read_text(encoding='utf-8') if sj.is_file() else meta.get('names', '')
+        self.names = _parse_onnx_names(raw_names, nc or 1)
+
+    def predict(self, crops, imgsz, conf, classes):
+        size_h = self.in_h or int(imgsz)
+        size_w = self.in_w or int(imgsz)
+        batch = np.stack([
+            np.ascontiguousarray(
+                (cv2.resize(c, (size_w, size_h)) if c.shape[:2] != (size_h, size_w) else c)[:, :, ::-1].transpose(2, 0, 1)
+            ).astype(np.float32) / 255.0
+            for c in crops
+        ], axis=0)
+        step = self.batch_fixed or len(crops)
+        raw0, raw1 = [], []
+        for s0 in range(0, len(crops), step):
+            out0, out1 = self.sess.run(None, {self.input_name: batch[s0:s0 + step]})
+            raw0.append(out0)
+            raw1.append(out1)
+        out0_all = np.concatenate(raw0, axis=0)
+        out1_all = np.concatenate(raw1, axis=0)
+        cls_set = set(classes) if classes is not None else None
+        out = []
+        for idx in range(len(crops)):
+            ms, cids, cs = _decode_yolo_seg(out0_all[idx], out1_all[idx], conf, cls_set, size_h)
+            if len(cs) and (size_h != imgsz or size_w != imgsz):
+                # 极少见：模型固定尺寸和 --imgsz 不同时缩回窗口尺寸
+                ms = np.stack([cv2.resize(m.astype(np.uint8), (imgsz, imgsz), interpolation=cv2.INTER_NEAREST) > 0 for m in ms])
+            out.append((ms, cids, cs))
+        return out
+
+
+def _load_backend(weights, device):
+    """按权重扩展名选择轻量 ONNXRuntime (.onnx) 或 ultralytics (.pt) 推理后端。"""
+    if weights.suffix.lower() == '.onnx':
+        be = _OnnxSegBackend(weights)
+        return be.names, lambda crops, size, conf, cls_ids: be.predict(crops, size, conf, cls_ids)
+    try:
+        from ultralytics import YOLO
+    except ModuleNotFoundError as e:
+        raise SystemExit(
+            '当前环境未安装 ultralytics/PyTorch，无法直接加载 .pt 模型；'
+            '请改选导出后的 .onnx 模型，或安装 dl 可选依赖。'
+        ) from e
+    model = YOLO(str(weights))
+    names = [model.names[k] for k in sorted(model.names)]
+    dev = None if device == 'auto' else device
+
+    def _infer_pt(crops, size, conf, cls_ids):
+        res = model.predict(crops, imgsz=size, conf=conf, classes=cls_ids, retina_masks=True,
+                            device=dev, verbose=False)
+        out = []
+        for r in res:
+            if r.masks is None:
+                out.append((np.zeros((0, size, size), bool), [], []))
+            else:
+                out.append((r.masks.data.cpu().numpy() > 0.5,
+                            [int(c) for c in r.boxes.cls.tolist()],
+                            [float(s) for s in r.boxes.conf.tolist()]))
+        return out
+
+    return names, _infer_pt
+
+
 def run_segment(args):
     weights = Path(args.weights)
     weights = weights if weights.is_absolute() else io.ROOT / weights
     if not weights.exists():
-        raise SystemExit(f'权重不存在：{args.weights}（先跑 railside train，或从 GitHub Release 下载到 models/）')
+        raise SystemExit(f'权重不存在：{args.weights}（先跑 railside train，或加载本地模型文件）')
     mp = io.trip_dir(args.trip) / 'manifest.json'
     if not mp.exists():
         raise SystemExit(f'没有 {args.trip} 的 manifest.json，先跑 railside stitch {args.trip}')
@@ -360,12 +518,13 @@ def run_segment(args):
     else:  # 只跑了一段的结果不冒充整趟的 seg.json
         out = io.trip_dir(args.trip) / 'seg.json' if full else io.MID / '_smoke' / args.trip / 'seg.json'
     size = args.imgsz
-    from ultralytics import YOLO
-    model = YOLO(str(weights))
-    names = [model.names[k] for k in sorted(model.names)]
+    names, infer_fn = _load_backend(weights, args.device)
     sj = weights.parent / 'scales.json'
-    scales = [json.loads(sj.read_text(encoding='utf-8'))[n] for n in names] if sj.exists() else scales_for(names)
-    device = None if args.device == 'auto' else args.device
+    if sj.exists():
+        smap = json.loads(sj.read_text(encoding='utf-8'))
+        scales = [int(smap.get(n, default_scale(n))) for n in names]
+    else:
+        scales = scales_for(names)
     t = Trip.from_id(args.trip)
     t0 = time.time()
     raw, passes = [], {}
@@ -377,14 +536,10 @@ def run_segment(args):
             strip = read_strip(t, wx0, size, s)
             crops = [cv2.cvtColor(crop(strip, wy0, size, s), cv2.COLOR_GRAY2BGR) for wy0 in ys]
             tp = time.time()
-            res = model.predict(crops, imgsz=size, conf=args.conf, classes=cls_ids, retina_masks=True,
-                                device=device, verbose=False)
+            res = infer_fn(crops, size, args.conf, cls_ids)
             ti += time.time() - tp
-            for wy0, r in zip(ys, res):
-                if r.masks is None:
-                    continue
-                ms = r.masks.data.cpu().numpy() > 0.5
-                for mk, c, sc in zip(ms, r.boxes.cls.tolist(), r.boxes.conf.tolist()):
+            for wy0, (ms, cids, scores) in zip(ys, res):
+                for mk, c, sc in zip(ms, cids, scores):
                     poly = mask_to_poly(mk)
                     if poly is None:
                         continue

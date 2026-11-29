@@ -129,12 +129,34 @@
       <section class="pane" id="pane-summary"><div id="summaryBody"></div></section>
 
       <section class="pane" id="pane-process">
+        <div class="ws-box" id="wsBox">
+          <div class="ws-row">
+            <span class="ws-lbl">当前数据目录</span>
+            <div class="ws-acts">
+              <button type="button" class="ghost sm" id="btnPickDataDir" title="切换到本地已有的 数据/ 目录（如提前拷好的模板与历史趟次）">切换目录…</button>
+              <button type="button" class="ghost sm" id="btnRunDemo" title="无需真实图像，十余秒生成 3 节合成示例并跑通全流程">运行合成演示</button>
+            </div>
+          </div>
+          <div class="ws-path mono" id="wsPath">—</div>
+        </div>
         <form class="form" id="runForm" autocomplete="off">
           <div class="form-head">从原图目录跑完整条流水线（<code>railside run</code>）：质检 → 拼接 → 对齐 → 识别 → 对比 → 报告。</div>
-          <label>原图目录<input name="src" placeholder="如 D:\railside_data\T03\camImg" required></label>
+          <label>原图目录
+            <div class="input-row">
+              <input name="src" placeholder="如 D:\railside_data\T03\camImg" required>
+              <button type="button" class="ghost sm" id="btnPickSrc">浏览…</button>
+            </div>
+          </label>
           <label>趟次号<input name="trip" placeholder="如 T03" pattern="[A-Za-z0-9_\-]{1,32}" required></label>
-          <label>模板版本<input name="template" value="" placeholder="默认最新" pattern="[A-Za-z0-9_\-]{1,32}"></label>
-          <label>分割模型权重（可选）<input name="weights" placeholder=".pt 文件路径；留空使用模板匹配"></label>
+          <label>模板版本<input name="template" list="tplList" value="" placeholder="默认最新（可选）" pattern="[A-Za-z0-9_\-]{1,32}"></label>
+          <datalist id="tplList"></datalist>
+          <label>分割模型权重（可选）
+            <div class="input-row">
+              <input name="weights" list="modelList" placeholder="留空走模板匹配；可选 .onnx / .pt">
+              <button type="button" class="ghost sm" id="btnPickWeights">浏览…</button>
+            </div>
+          </label>
+          <datalist id="modelList"></datalist>
           <div class="form-row"><button type="submit" class="primary">开始处理</button><span class="form-msg" id="runMsg"></span></div>
         </form>
         <div class="sec-title">任务</div>

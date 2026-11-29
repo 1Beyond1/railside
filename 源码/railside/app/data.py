@@ -27,6 +27,9 @@ PIPE_FILES = [
 BIG_KEYS = {'poly_uv', 'poly_xy', 'poly', 'mask', 'feat'}  # 详情里不回传的大字段
 STATUS_COLOR = {'ok': (139, 189, 62), 'alarm': (58, 163, 242), 'missing': (90, 90, 239)}  # BGR
 TEMPLATE_COLOR = (211, 161, 78)
+SEG_TYPE_NAMES = {
+    'AXLE_BLIND': '盲盖轴', 'AXLE_SPEED': '测速轴', 'AXLE_GROUND': '接地轴端', 'LINKAGE': '构架连杆',
+}
 
 
 class NotFound(Exception):
@@ -240,7 +243,7 @@ class Context:
         # 父件（转向架、车下设备箱）本来就按框标，仍画框；其余零件有轮廓就画轮廓
         pts = self.poly_xy(tp, inst) if xy and typ not in ('BOGIE', 'EQUIP') else None
         return {
-            'code': code, 'type': typ, 'type_name': self.names.get(typ, typ), 'parent': src.get('parent'),
+            'code': code, 'type': typ, 'type_name': self.names.get(typ, SEG_TYPE_NAMES.get(typ, typ)), 'parent': src.get('parent'),
             'car': src.get('car'), 'zone': src.get('zone'), 'status': status, 'alarms': alarms,
             'xy': xy, 'rect': self.rect(xy) if xy else None,
             'poly': self.poly_display(pts) if pts and len(pts) >= 3 else None,
@@ -259,10 +262,32 @@ class Context:
             recs = []
             for p in ann.get('parts') or []:
                 xy = list(p['bbox'])
-                recs.append({'code': f"#{p['id']}", 'type': p.get('type'), 'type_name': self.names.get(p.get('type'), p.get('type')),
+                recs.append({'code': f"#{p['id']}", 'type': p.get('type'),
+                             'type_name': self.names.get(p.get('type'), SEG_TYPE_NAMES.get(p.get('type'), p.get('type'))),
                              'parent': p.get('parent'), 'car': None, 'zone': None, 'status': 'ok', 'alarms': [],
                              'xy': xy, 'rect': self.rect(xy), 'verified': p.get('verified')})
             return 'annotation', recs
+        seg = trip_file(self.trip, 'seg.json')
+        if seg and (seg.get('dets') or []):
+            recs = []
+            for i, d in enumerate(seg['dets'], 1):
+                b = d.get('bbox_xy')
+                p = d.get('poly_xy')
+                if not b and p:
+                    pts = np.asarray(p, float)
+                    b = [float(pts[:, 0].min()), float(pts[:, 1].min()),
+                         float(pts[:, 0].max()), float(pts[:, 1].max())]
+                t = d.get('cls')
+                recs.append({
+                    'code': f'SEG-{i:04d}', 'type': t,
+                    'type_name': self.names.get(t, SEG_TYPE_NAMES.get(t, t)),
+                    'parent': None, 'car': None, 'zone': None, 'status': 'ok', 'alarms': [],
+                    'xy': [float(v) for v in b] if b else None,
+                    'rect': self.rect(b) if b else None,
+                    'poly': self.poly_display(p) if p and len(p) >= 3 else None,
+                    'score': d.get('score'),
+                })
+            return 'seg', recs
         return None, []
 
 
@@ -331,6 +356,8 @@ def overlay(trip):
             msg = '还没有模板（数据/成品/模板/v*/template.json）和本趟零件识别结果（parts.json），暂无零件框'
     elif source == 'annotation':
         msg = '模板还没生成，显示的是人工标注（标注/模板%s/零件.json），没有编码和对比状态' % trip
+    elif source == 'seg':
+        msg = '无标准模板，当前仅显示分割模型识别结果（seg.json）'
     elif len(boxes) < len(recs):
         msg = f'{len(recs) - len(boxes)} 个零件没有位置（缺 bbox 且无对齐映射），未画出'
     return {'trip': trip, 'source': source, 'message': msg, 'counts': counts,
@@ -391,10 +418,13 @@ def part_detail(trip, code):
     ctx = Context(trip)
     rec = find_record(ctx, code)
     tp = ctx.tpl_parts.get(code)
+    inst = _strip(ctx.insts.get(code))
+    if inst is None and str(code).startswith('SEG-'):
+        inst = {'found_by': 'seg', 'match_score': rec.get('score')}
     return {
         'trip': trip, 'record': rec,
         'template': {'version': ctx.tpl.get('version'), 'trip': ctx.tpl.get('trip'), 'part': _strip(tp)} if tp else None,
-        'instance': _strip(ctx.insts.get(code)),
+        'instance': inst,
         'compare': ctx.cmp_items.get(code),
         'crops': {'template': bool(tp and tp.get('bbox_uv')), 'trip': rec['xy'] is not None},
         'history': history(code),

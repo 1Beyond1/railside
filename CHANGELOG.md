@@ -2,6 +2,14 @@
 
 All notable changes to `railside` are documented in this file.
 
+## [0.1.2] - 2026-11-29
+
+### Added
+- **Windows Standalone Desktop Package (`desktop.py`, `app/__init__.py`)**: Double-click `Railside.exe` launches the local web server on an available port and automatically opens the default browser (`railside app --open`), requiring zero Python installation, environment configuration, or compilation. Frozen subprocesses cleanly dispatch via `--cli` (`io.cli_command`) with null-stdio safety guards.
+- **Native Desktop Workspace & Picker UX (`app/server.py`, `app/static/`)**: Add `GET/POST /api/workspace` (live `数据/` directory switching + template/model discovery), `POST /api/demo` (one-click synthetic demo generation in UI), and loopback-only `POST /api/pick` native folder/weight file dialogs (including automatic `camImg/` fallback & trip ID suggestion and session-scoped allowlisting of user-picked `.onnx`/`.pt` weights).
+- **Lightweight ONNXRuntime Inference (`segment.py`)**: Support `.onnx` segmentation weights via pure CPU `onnxruntime` + OpenCV/NumPy (`_OnnxSegBackend`, `_decode_yolo_seg`) without requiring PyTorch or `ultralytics`, while keeping `.pt` weights working when `dl` dependencies are installed.
+- **Template-Free & Cross-Class Fusion (`app/data.py`, `match.py`)**: Add `seg.json` standalone overlay/detail/crop visualization when no template is present, plus `CLS_ALIASES` matching in `match.py` (`AXLE_BLIND`/`AXLE_SPEED`/`AXLE_GROUND` → `AXLE_END`, `LINKAGE` → `LINK`).
+
 ## [0.1.1] - 2026-11-26
 
 ### Security

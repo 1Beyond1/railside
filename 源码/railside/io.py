@@ -14,10 +14,38 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-ROOT = Path(os.environ.get('RAILSIDE_ROOT') or Path(__file__).resolve().parents[2])
+def _default_root():
+    env_root = os.environ.get('RAILSIDE_ROOT')
+    if env_root:
+        return Path(env_root)
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[2]
+
+
+ROOT = _default_root()
 DATA = Path(os.environ['RAILSIDE_DATA']) if os.environ.get('RAILSIDE_DATA') else ROOT / '数据'
 MID = DATA / '中间'
 OUT = DATA / '成品'
+
+
+def set_data_dir(data_dir):
+    """切换当前进程的数据根目录（数据/），并同步 MID、OUT 与 RAILSIDE_DATA。"""
+    global DATA, MID, OUT
+    p = Path(data_dir).expanduser().resolve()
+    DATA = p
+    MID = p / '中间'
+    OUT = p / '成品'
+    os.environ['RAILSIDE_DATA'] = str(p)
+    return p
+
+
+def cli_command(*argv):
+    """子进程调用 railside CLI 的命令列表（兼容 PyInstaller 冻结运行与源码解释器）。"""
+    strs = [str(a) for a in argv]
+    if getattr(sys, 'frozen', False):
+        return [sys.executable, '--cli', *strs]
+    return [sys.executable, '-m', 'railside.cli', *strs]
 JPEG_MAX = 65500
 TRIP_RE = re.compile(r'^[A-Za-z0-9_-]{1,32}$')
 _replace_lock = threading.Lock()
@@ -106,6 +134,8 @@ def _jsonable(o):
 
 def emit(summary):
     """结束时在 stdout 打一行 JSON 摘要。"""
+    if sys.stdout is None:
+        return
     try:
         sys.stdout.reconfigure(encoding='utf-8')
     except AttributeError:
