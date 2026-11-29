@@ -29,6 +29,7 @@ STATUS_COLOR = {'ok': (139, 189, 62), 'alarm': (58, 163, 242), 'missing': (90, 9
 TEMPLATE_COLOR = (211, 161, 78)
 SEG_TYPE_NAMES = {
     'AXLE_BLIND': '盲盖轴', 'AXLE_SPEED': '测速轴', 'AXLE_GROUND': '接地轴端', 'LINKAGE': '构架连杆',
+    'DAMPER': '垂向减振器', 'BOLT': '螺栓',
 }
 
 
@@ -143,7 +144,7 @@ def type_names():
 
 def annotation(trip):
     """模板趟的人工标注（`标注/模板<趟>/零件.json`）；模板还没生成时用它叠框。"""
-    return load(io.ROOT / '标注' / f'模板{trip}' / '零件.json')
+    return trip_file(trip, 'annotations.json') or load(io.resolve_path(f'标注/模板{trip}/零件.json'))
 
 
 # ---------- 零件框 ----------
@@ -251,11 +252,12 @@ class Context:
 
     def records(self):
         """(来源, 零件记录列表)。模板趟叠模板零件，其他趟叠 parts.json。"""
-        if self.is_tpl_trip and self.tpl_parts:
+        manual = trip_file(self.trip, 'annotations.json')
+        if self.is_tpl_trip and self.tpl_parts and manual is None:
             recs = [self.record(c) for c in self.tpl_parts]
             recs += [self.record(c) for c in self.insts if c not in self.tpl_parts]
             return 'template', recs
-        if self.has_parts:
+        if self.has_parts and manual is None:
             return 'parts', [self.record(c) for c in self.insts]
         ann = annotation(self.trip)
         if ann:
@@ -264,8 +266,9 @@ class Context:
                 xy = list(p['bbox'])
                 recs.append({'code': f"#{p['id']}", 'type': p.get('type'),
                              'type_name': self.names.get(p.get('type'), SEG_TYPE_NAMES.get(p.get('type'), p.get('type'))),
-                             'parent': p.get('parent'), 'car': None, 'zone': None, 'status': 'ok', 'alarms': [],
-                             'xy': xy, 'rect': self.rect(xy), 'verified': p.get('verified')})
+                             'parent': p.get('parent'), 'car': p.get('car'), 'zone': None, 'status': 'ok', 'alarms': [],
+                             'xy': xy, 'rect': self.rect(xy), 'poly': self.poly_display(p['poly_xy']) if p.get('poly_xy') else None,
+                             'verified': p.get('verified')})
             return 'annotation', recs
         seg = trip_file(self.trip, 'seg.json')
         if seg and (seg.get('dets') or []):
@@ -421,6 +424,8 @@ def part_detail(trip, code):
     inst = _strip(ctx.insts.get(code))
     if inst is None and str(code).startswith('SEG-'):
         inst = {'found_by': 'seg', 'match_score': rec.get('score')}
+    if str(code).startswith('#'):
+        inst = {'found_by': 'manual'}
     return {
         'trip': trip, 'record': rec,
         'template': {'version': ctx.tpl.get('version'), 'trip': ctx.tpl.get('trip'), 'part': _strip(tp)} if tp else None,

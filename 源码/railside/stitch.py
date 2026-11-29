@@ -5,12 +5,40 @@
 """
 import cv2
 import numpy as np
+from pathlib import Path
 
 from . import io
 from .coords import W, H
 from .frames import Trip
 
 S8 = 8  # 概览缩小倍数
+
+
+def import_panel_annotations(t, manifest, out):
+    """将同名 LabelMe 多边形换算为趟坐标。"""
+    if t.kind != 'panels':
+        return
+    labels = {'盲盖轴': 'AXLE_BLIND', '测速轴': 'AXLE_SPEED', '接地轴端': 'AXLE_GROUND',
+              '构架连杆': 'LINKAGE', '垂向减振器': 'DAMPER', '螺栓': 'BOLT'}
+    parts, found = [], False
+    for start, _, path in t.spans:
+        label_file = Path(path).with_suffix('.json')
+        if not label_file.is_file():
+            continue
+        found = True
+        for shape in io.read_json(label_file).get('shapes', []):
+            pts = shape.get('points') or []
+            if shape.get('shape_type') != 'polygon' or len(pts) < 3:
+                continue
+            pts = [[float(x) + start, float(y)] for x, y in pts]
+            xs, ys = zip(*pts)
+            center = (min(xs) + max(xs)) / 2
+            car = next ( (p['car'] for p in manifest['train_panels'] if p['x0'] <= center < p['x1']), None)
+            name = shape.get('label', '')
+            parts.append({'id': len(parts) + 1, 'type': labels.get(name, name), 'car': car,
+                          'bbox': [min(xs), min(ys), max(xs), max(ys)], 'poly_xy': pts, 'verified': True})
+    if found:
+        io.write_json(out / 'annotations.json', {'parts': parts})
 
 
 def column_activity(strip):
@@ -82,6 +110,11 @@ def run(args):
     t = Trip.from_id(args.trip)
     out = io.trip_dir(args.trip)
     s8 = t.strip(1, t.n, S8)
+    if t.kind == 'panels' and t.width % W:
+        # 末虚拟帧的补零只是读取约定，不应被车尾检测当作真实接缝。
+        last = t.width // S8
+        if 0 < last < s8.shape[1]:
+            s8[:, last:] = s8[:, last - 1:last]
     act = column_activity(s8)
     w8 = s8.shape[1]
     base = np.median(np.sort(act)[: max(50, w8 // 10)])
@@ -111,6 +144,7 @@ def run(args):
         'seams': seams, 'bad_seams': len(bad_seams),
     }
     io.write_json(out / 'manifest.json', manifest)
+    import_panel_annotations(t, manifest, out)
     # 预览：翻转显示，车头在右
     pv = out / '预览'
     whole = s8[:, x0 // S8: x1 // S8][:, ::-1]

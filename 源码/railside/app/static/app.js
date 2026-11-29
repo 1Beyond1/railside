@@ -40,7 +40,7 @@ const ALARM = {
   shift: '位移', shift_mm: '位移', dtheta: '转角', dtheta_deg: '转角', rotation: '转角', missing: '缺失', foreign: '异物',
 };
 const alarmLabel = a => ALARM[a] || a;
-const FOUND = { parent: '父件定位', pixel: '像素匹配', topology: '拓扑补漏', seg: '模型分割', missing: '未找到', template: '模板' };
+const FOUND = { parent: '父件定位', pixel: '像素匹配', topology: '拓扑补漏', seg: '模型分割', missing: '未找到', template: '模板', manual: '人工精标' };
 const JOB = { running: '运行中', ok: '完成', partial: '部分完成', failed: '失败', cancelled: '已取消' };
 const REV_LABEL = { confirmed: '确认故障', ignored: '误报忽略' };
 const fmtDiffArea = v => (v == null || Number.isNaN(+v)) ? '—' : `${+v >= 0 ? '+' : ''}${fmt(+v * 100, 1)}%`;
@@ -1448,7 +1448,7 @@ function renderWorkspaceFound(ws) {
   if (raw.length) {
     h += `<div class="ws-chips">` + raw.map((r, i) =>
       `<button type="button" class="ws-chip ${r.processed_trip ? 'done' : ''}" data-raw-idx="${i}" title="${esc(r.path)}">` +
-      `<span>${esc(r.processed_trip || r.suggested_trip)}</span><small>${r.n_frames}帧${r.processed_trip ? '·已跑' : ''}</small></button>`
+      `<span>${esc(r.processed_trip || r.suggested_trip)}</span><small>${r.n_frames}${r.kind === 'panels' ? '长图' : '帧'}${r.n_labels ? `·标注 ${r.n_labels}` : ''}${r.processed_trip ? '·已跑' : ''}</small></button>`
     ).join('') + `</div>`;
   }
   box.innerHTML = h;

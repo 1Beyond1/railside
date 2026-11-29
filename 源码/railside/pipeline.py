@@ -87,6 +87,14 @@ def prereq(step, trip, template=None):
             return f'模板 {ver} 不存在（{io.rel(io.OUT / "模板" / str(ver))}），先跑 template build'
         if not (d / 'manifest.json').is_file():
             return '缺 manifest.json，先跑 stitch'
+        current = io.read_json(d / 'manifest.json').get('train_panels') or []
+        expected = tpl.get('train_panels')
+        if expected is None and tpl.get('trip'):
+            source_manifest = io.trip_dir(tpl['trip']) / 'manifest.json'
+            if source_manifest.is_file():
+                expected = io.read_json(source_manifest).get('train_panels')
+        if expected is not None and len(current) != len(expected):
+            return f'本趟 {len(current)} 节车厢与模板 {ver} 的 {len(expected)} 节不一致，跳过对齐'
     elif step == 'match':
         if not (d / 'align.json').is_file():
             return '缺 align.json（S5 没跑或失败），跳过 S6b 身份匹配'
@@ -181,7 +189,7 @@ def _log(trip, r):
 def archive_previous(trip):
     """整趟重跑前归档派生产物；保留原图、标注、权重和历史调用日志。"""
     d = io.trip_dir(trip)
-    names = ('trip.json', 'qc.json', 'manifest.json', 'calib.json', 'align.json',
+    names = ('trip.json', 'qc.json', 'manifest.json', 'annotations.json', 'calib.json', 'align.json',
              'seg.json', 'parts.json', 'compare.json', 'parts', '预览', 'dzi')
     paths = [(d / name, name) for name in names if (d / name).exists()]
     report = io.OUT / '报告' / trip

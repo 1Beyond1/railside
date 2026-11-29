@@ -2,6 +2,12 @@
 
 All notable changes to `railside` are documented in this file.
 
+## [0.1.4] - 2026-11-29
+
+### Added
+- Support numbered `panel_*.jpg` stitched images and import adjacent LabelMe polygons for local display.
+- Discover panel sources and annotations, and skip alignment when the template car count differs.
+
 ## [0.1.3] - 2026-11-29
 
 ### Added

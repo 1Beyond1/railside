@@ -101,7 +101,7 @@ flowchart TB
 Download `Railside-win64.zip` from [GitHub Releases](https://github.com/1Beyond1/railside/releases), extract it, and **double-click `Railside.exe`** to start immediately—**no Python installation, environment setup, or compilation required**:
 
 - **Zero-Data Instant Demo**: On first launch, click **One-Click Synthetic Demo** (`一键运行合成演示`) to generate the 3-car synthetic sample dataset and open the dual-pane inspection viewer in seconds.
-- **Drop-In Auto-Discovery & One-Click Batch Run**: Place raw camera frame folders (`1.jpg..N.jpg`) under `数据/原始/`, copy existing `数据/` workspaces (templates and processed trips) into `数据/`, or place `.onnx`/`.pt` weights in `models/`. On startup, `Railside.exe` **automatically scans, displays existing trips, and pre-fills discovered inputs** with a one-click batch-run option; use **Switch Directory** or **Browse** only when overriding paths manually. All imagery remains strictly offline on your machine.
+- **Drop-In Auto-Discovery & One-Click Batch Run**: Place raw camera frames (`1.jpg..N.jpg`) or numbered stitched images (`panel_01.jpg..panel_N.jpg`) under `数据/原始/`, copy existing `数据/` workspaces into `数据/`, or place `.onnx`/`.pt` weights in `models/`. The app discovers these inputs and imports polygons from matching LabelMe JSON files next to the panels. All imagery remains offline on your machine.
 - **Template-First / Optional Model Loading**: Leave weights blank to run full template-based alignment, matching, and defect comparison out of the box; drop a `.onnx` file into `models/` (runs natively via CPU `onnxruntime` without PyTorch) or browse to load a local `.onnx`/`.pt` model (`segment`).
 
 ---

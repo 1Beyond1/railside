@@ -144,6 +144,29 @@ def _has_numeric_jpg(p: Path) -> bool:
         return False
 
 
+def _source_info(p: Path) -> dict:
+    from ..frames import list_frames, list_panels
+    try:
+        raw, panels = list_frames(p), list_panels(p)
+        if raw and panels:
+            return {}
+        if raw:
+            return {'kind': 'raw', 'n_frames': len(raw), 'n_labels': 0}
+        if panels:
+            count = 0
+            for path in panels.values():
+                label = Path(path).with_suffix('.json')
+                if label.is_file():
+                    try:
+                        count += sum(s.get('shape_type') == 'polygon' for s in io.read_json(label).get('shapes', []))
+                    except (OSError, ValueError):
+                        pass
+            return {'kind': 'panels', 'n_frames': len(panels), 'n_labels': count}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
 def _sanitize_trip_id(raw: str) -> str:
     # 将全角括号/字符转半角后再清洗为 [A-Za-z0-9_-]
     tr = str.maketrans('０１２３４５６７８９（）－＿　', '0123456789()__ ')
@@ -191,8 +214,8 @@ def _discover_raw_sources(max_depth: int = 3) -> list[dict]:
         if depth < max_depth and (cur.name.startswith('.') or cur.name in _SKIP_SCAN):
             return
         seen_dirs.add(rp)
-        n = _count_numeric_jpg(cur)
-        if n > 0:
+        source = _source_info(cur)
+        if source:
             base_id = processed.get(rp) or _suggest_trip(cur) or 'T01'
             sid = base_id
             if sid not in processed.values():
@@ -205,7 +228,7 @@ def _discover_raw_sources(max_depth: int = 3) -> list[dict]:
             found.append({
                 'path': str(rp),
                 'name': rp.parent.name if rp.name.lower() == 'camimg' and rp.parent else rp.name,
-                'n_frames': n,
+                **source,
                 'suggested_trip': sid,
                 'processed_trip': processed.get(rp),
             })
@@ -272,7 +295,7 @@ def _pick_dialog_tk(kind: str, initial_dir: str | None = None) -> str:
                            ('所有文件', '*.*')],
             )
         else:
-            title = '选择工作区数据目录（包含 中间/ 与 成品/）' if kind == 'data_dir' else '选择原图目录（含 1.jpg..N.jpg）'
+            title = '选择工作区数据目录（包含 中间/ 与 成品/）' if kind == 'data_dir' else '选择原图目录（含数字帧或 panel 长图）'
             chosen = filedialog.askdirectory(parent=root, title=title, initialdir=initial_dir or str(io.ROOT))
         return chosen or ''
     finally:
@@ -496,9 +519,12 @@ def create_app(host: str = '127.0.0.1', token: str | None = None):
             raise data.BadRequest(f'所选目录不存在：{rp}')
         if kind == 'src':
             suggested_dir = rp
-            if not _has_numeric_jpg(rp) and (rp / 'camImg').is_dir() and _has_numeric_jpg(rp / 'camImg'):
-                suggested_dir = (rp / 'camImg').resolve()
-            return {'cancelled': False, 'path': str(suggested_dir), 'suggested_trip': _suggest_trip(suggested_dir)}
+            if not _source_info(rp):
+                children = [c for c in rp.iterdir() if c.is_dir() and _source_info(c)]
+                if len(children) == 1:
+                    suggested_dir = children[0].resolve()
+            return {'cancelled': False, 'path': str(suggested_dir), 'suggested_trip': _suggest_trip(suggested_dir),
+                    **_source_info(suggested_dir)}
         return {'cancelled': False, 'path': str(rp)}
 
     @app.post('/api/agent')
